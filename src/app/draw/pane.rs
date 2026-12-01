@@ -1,29 +1,8 @@
 use super::*;
 
 impl App {
-    /// The terminal pane: the selected session, or in split view (`\`) up
-    /// to four sessions side by side with the selected one active.
-    pub(crate) fn draw_pane(&mut self, f: &mut Frame, panel: Rect) {
+    pub(crate) fn draw_pane(&self, f: &mut Frame, panel: Rect) {
         let sel_pi = self.order.get(self.selected).copied();
-        let tiles = self.split_tiles();
-        if tiles.len() < 2 {
-            self.tile_rects.clear();
-            self.draw_one_pane(f, panel, sel_pi, true);
-            return;
-        }
-        self.tile_rects = tiles.into_iter().zip(self.split_rects_now(panel)).collect();
-        for &(pi, r) in &self.tile_rects.clone() {
-            let active = Some(pi) == sel_pi;
-            if active {
-                self.pane_rect = r;
-            }
-            self.draw_one_pane(f, r, Some(pi), active);
-        }
-    }
-
-    /// One session's pane in `panel`. Only the `active` one shows the
-    /// keyboard's cursor and the focus border.
-    fn draw_one_pane(&self, f: &mut Frame, panel: Rect, sel_pi: Option<usize>, active: bool) {
         let sel_session = sel_pi
             .and_then(|pi| self.sessions.get(pi))
             .and_then(|o| o.as_ref());
@@ -102,11 +81,7 @@ impl App {
         let mut block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(if active {
-                pane_border_style(self.mode == Mode::Focus)
-            } else {
-                Style::default().fg(Color::DarkGray)
-            })
+            .border_style(pane_border_style(self.mode == Mode::Focus))
             .title(title);
         // Usage and zoom ride in the top-right title; scroll position goes in
         // the bottom-right border so standard 80-column terminals can still see it.
@@ -262,7 +237,7 @@ impl App {
                     ratatui::layout::Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
                 );
             }
-            if active && self.mode == Mode::Focus && s.scroll == 0 && !screen.hide_cursor() {
+            if self.mode == Mode::Focus && s.scroll == 0 && !screen.hide_cursor() {
                 let (r, c) = screen.cursor_position();
                 if r < inner.height && c < inner.width {
                     f.set_cursor_position((inner.x + c, inner.y + r));

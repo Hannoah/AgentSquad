@@ -544,51 +544,6 @@ impl App {
     }
 }
 
-/// Sessions split view shows at once.
-pub(crate) const SPLIT_MAX: usize = 4;
-
-/// Tile rectangles for split view in `pane`, for `SPLIT_MAX` slots: two side
-/// by side (stacked when the pane is narrow), three as two over one, four as
-/// a 2x2 grid. Callers zip with the tiles, so extra rectangles are unused.
-pub(crate) fn split_rects_for(pane: Rect, n: usize) -> Vec<Rect> {
-    let halves = |r: Rect, horizontal: bool| {
-        Layout::default()
-            .direction(if horizontal {
-                Direction::Horizontal
-            } else {
-                Direction::Vertical
-            })
-            .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
-            .split(r)
-    };
-    match n {
-        0 | 1 => vec![pane],
-        2 => {
-            // Side by side needs room for two readable terminals.
-            let wide = pane.width >= 100 || pane.width / 2 >= pane.height * 2;
-            halves(pane, wide).to_vec()
-        }
-        3 => {
-            let rows = halves(pane, false);
-            let top = halves(rows[0], true);
-            vec![top[0], top[1], rows[1]]
-        }
-        _ => {
-            let rows = halves(pane, false);
-            let mut v = halves(rows[0], true).to_vec();
-            v.extend(halves(rows[1], true).iter());
-            v
-        }
-    }
-}
-
-impl App {
-    /// The split rectangles for the current tiles in `pane`.
-    pub(crate) fn split_rects_now(&self, pane: Rect) -> Vec<Rect> {
-        split_rects_for(pane, self.split_tiles().len())
-    }
-}
-
 pub(crate) struct App {
     pub(crate) cfg: Config,
     pub(crate) sessions: Vec<Option<Session>>,
@@ -654,10 +609,6 @@ pub(crate) struct App {
     pub(crate) branches_at: Option<Instant>,
     /// `t`: list projects needing attention first (flat, no command tree).
     pub(crate) attention_sort: bool,
-    /// `\`: split view, several sessions tiled in the pane.
-    pub(crate) split: bool,
-    /// Last drawn split tiles: project index and its pane rectangle.
-    pub(crate) tile_rects: Vec<(usize, Rect)>,
     /// The command palette (`:`), open over the manager.
     pub(crate) palette: Option<Palette>,
     /// Worktree agents being created on a worker (`W`).
@@ -835,8 +786,6 @@ impl App {
             branches: HashMap::new(),
             branches_at: None,
             attention_sort: false,
-            split: false,
-            tile_rects: Vec::new(),
             palette: None,
             wt_tx,
             wt_rx,
@@ -1229,81 +1178,6 @@ impl App {
             .and_then(|pi| self.order.iter().position(|&x| x == pi))
             .unwrap_or(0);
         true
-    }
-
-    /// The projects split view tiles: up to four running (or starting)
-    /// sessions in sidebar order, always including the selected one. Fewer
-    /// than two (or a selection that is not running) means no split.
-    pub(crate) fn split_tiles(&self) -> Vec<usize> {
-        if !self.split {
-            return Vec::new();
-        }
-        let live = |pi: usize| slot_running(&self.sessions, pi) || self.is_starting(pi);
-        let mut tiles: Vec<usize> = self
-            .order
-            .iter()
-            .copied()
-            .filter(|&pi| live(pi))
-            .take(SPLIT_MAX)
-            .collect();
-        if let Some(&sel) = self.order.get(self.selected) {
-            // A stopped selection shows alone: its card, not others' tiles.
-            if !live(sel) {
-                return Vec::new();
-            }
-            if !tiles.contains(&sel) {
-                if tiles.len() == SPLIT_MAX {
-                    tiles.pop();
-                }
-                tiles.push(sel);
-            }
-        }
-        tiles
-    }
-
-    /// Size each tiled session's terminal to its tile, and every other one
-    /// to the whole pane. `pane` is the pane's outer rectangle.
-    pub(crate) fn sync_tile_sizes(&mut self, pane: Rect) {
-        let tiles = self.split_tiles();
-        let rects = if tiles.len() >= 2 {
-            split_rects_for(pane, tiles.len())
-        } else {
-            Vec::new()
-        };
-        let (full_rows, full_cols) = self.pane;
-        for pi in 0..self.sessions.len() {
-            let want = match tiles.iter().position(|&t| t == pi) {
-                Some(i) if !rects.is_empty() => (
-                    rects[i].height.saturating_sub(2).max(1),
-                    rects[i].width.saturating_sub(2).max(1),
-                ),
-                _ => (full_rows, full_cols),
-            };
-            if let Some(Some(s)) = self.sessions.get_mut(pi) {
-                let (r, c) = s.parser.screen().size();
-                if (r.get(), c.get()) != want && want != (0, 0) {
-                    let _ = s.resize(want.0, want.1);
-                    self.dirty = true;
-                }
-            }
-        }
-    }
-
-    /// `\`: switch split view on or off.
-    pub(crate) fn toggle_split(&mut self) {
-        self.split = !self.split;
-        self.sel = None;
-        let n = self.split_tiles().len();
-        self.message = (
-            if !self.split {
-                "Single pane".to_string()
-            } else if n < 2 {
-                "Split view on: it tiles once two sessions run (\\ turns it off)".to_string()
-            } else {
-                format!("Split view: {n} sessions, keys go to the selected one (\\ turns it off)")
-            },
-            Notice::Info,
-        );
     }
 
     /// `t`: switch the attention order on or off.
@@ -2207,14 +2081,6 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
         if (rows, cols) != app.pane {
             app.resize_sessions(rows, cols);
         }
-        // Split view sizes each tiled terminal to its tile.
-        let side = app.side_w(area.width);
-        app.sync_tile_sizes(Rect::new(
-            side,
-            0,
-            area.width.saturating_sub(side),
-            area.height.saturating_sub(1),
-        ));
         app.animate();
         app.start_initial(rows, cols);
         app.pump();

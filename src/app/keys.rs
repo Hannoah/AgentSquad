@@ -690,7 +690,6 @@ impl App {
             }
             KeyCode::Char('t') => self.toggle_attention_sort(),
             KeyCode::Char(':') => self.open_palette(),
-            KeyCode::Char('\\') => self.toggle_split(),
             // Join a worktree agent's branch back into the main checkout.
             KeyCode::Char('J') if !self.order.is_empty() => {
                 self.begin_merge_back(self.order[self.selected]);

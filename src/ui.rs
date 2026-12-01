@@ -128,7 +128,7 @@ pub fn help_lines() -> Vec<&'static str> {
         "e, f, [/z  edit project; pin (*); collapse sidebar / zoom",
         "s, r, d/Del  stop / restart session / remove (confirm)",
         "S, U       start all stopped / install a found update",
-        "t, \\       attention sort / split view (tile sessions)",
+        "t          attention sort: waiting and finished first",
         ":          command palette: run any action by name",
         "PgUp/PgDn  scroll history (Shift+ inside a terminal)",
         "Ctrl+Q     terminal back to manager (or middle-click)",
@@ -937,7 +937,7 @@ Manager keys:
   /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
   m  message · w  quick reply (?) · u  commander · W  worktree · J  merge back · b  brief (ledger) · o  order (all under a commander)
   h  history · g  git diff · M  memory monitor · s  stop · r  restart · d/Del  remove · S  start all · U  update
-  t  attention sort · \\  split view · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help
+  t  attention sort · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help
 
 Terminal keys:
   Ctrl+Q  back to manager (or middle-click) · {}  switch project

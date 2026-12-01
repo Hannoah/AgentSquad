@@ -1,7 +1,6 @@
-//! Attention sort, split view layout and the command palette.
-use crate::app::{palette_matches, split_rects_for, PALETTE_ITEMS};
+//! Attention sort and the command palette.
+use crate::app::{palette_matches, PALETTE_ITEMS};
 use crate::config::{attention_order, attention_rank, FilterLive};
-use ratatui::layout::Rect;
 
 #[test]
 fn attention_order_puts_what_wants_you_first_and_keeps_the_rest() {
@@ -37,37 +36,12 @@ fn attention_order_puts_what_wants_you_first_and_keeps_the_rest() {
 }
 
 #[test]
-fn split_tiles_cover_the_pane_without_overlap() {
-    let pane = Rect::new(30, 0, 120, 40);
-    for n in 2..=4 {
-        let rects = split_rects_for(pane, n);
-        assert!(rects.len() >= n);
-        let area: u32 = rects[..n]
-            .iter()
-            .map(|r| u32::from(r.width) * u32::from(r.height))
-            .sum();
-        assert_eq!(area, u32::from(pane.width) * u32::from(pane.height), "{n}");
-        for (i, a) in rects[..n].iter().enumerate() {
-            assert!(pane.contains(a.as_position()), "{n}: {a:?}");
-            for b in &rects[i + 1..n] {
-                assert!(a.intersection(*b).is_empty(), "{n}: {a:?} {b:?}");
-            }
-        }
-    }
-    // Two tiles go side by side when wide, stacked when narrow.
-    let wide = split_rects_for(pane, 2);
-    assert_eq!(wide[0].y, wide[1].y);
-    let narrow = split_rects_for(Rect::new(0, 0, 60, 40), 2);
-    assert_eq!(narrow[0].x, narrow[1].x);
-}
-
-#[test]
 fn palette_finds_actions_by_words_or_key() {
     let all = palette_matches("");
     assert_eq!(all.len(), PALETTE_ITEMS.len());
     let label = |i: usize| PALETTE_ITEMS[i].label;
-    let hits = palette_matches("split");
-    assert_eq!(label(hits[0]), "Toggle split view");
+    let hits = palette_matches("attention sort");
+    assert_eq!(label(hits[0]), "Toggle attention sort");
     // Several words, any order and case.
     let hits = palette_matches("WORKTREE merge");
     assert_eq!(hits.len(), 1);

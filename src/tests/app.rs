@@ -2019,7 +2019,7 @@ fn collapsed_lessons_tooltip_and_remote_host_badge() {
 }
 
 #[test]
-fn palette_runs_actions_and_toggles_views() {
+fn palette_runs_actions_and_attention_sort_toggles() {
     let dir = env::temp_dir();
     let cfg = Config {
         projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
@@ -2028,16 +2028,12 @@ fn palette_runs_actions_and_toggles_views() {
     let mut app = App::new(cfg, None);
     app.on_key(key(KeyCode::Char(':')), 24, 80);
     assert!(app.palette.is_some() && app.has_overlay());
-    for c in "split".chars() {
+    for c in "zoom".chars() {
         app.on_key(key(KeyCode::Char(c)), 24, 80);
     }
     app.on_key(key(KeyCode::Enter), 24, 80);
     assert!(app.palette.is_none());
-    assert!(app.split, "the palette replays the split key");
-    // Nothing runs: no tiles, one pane.
-    assert!(app.split_tiles().is_empty());
-    app.on_key(key(KeyCode::Char('\\')), 24, 80);
-    assert!(!app.split);
+    assert!(app.zoom, "the palette replays the zoom key");
     // Esc closes without running anything.
     app.on_key(key(KeyCode::Char(':')), 24, 80);
     app.on_key(key(KeyCode::Char('t')), 24, 80);

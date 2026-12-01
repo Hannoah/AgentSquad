@@ -490,16 +490,6 @@ impl App {
                     self.open_session(pi, rows, cols);
                 }
                 self.dirty = true;
-            } else if let Some(i) = self
-                .tile_rects
-                .iter()
-                .filter(|(pi, _)| self.order.get(self.selected) != Some(pi))
-                .find(|(_, r)| r.contains(ratatui::layout::Position::new(m.column, m.row)))
-                .and_then(|(pi, _)| self.order.iter().position(|x| x == pi))
-            {
-                // Split view: a click on another tile makes it the active one.
-                self.selected = i;
-                self.dirty = true;
             } else if self
                 .pane_rect
                 .contains(ratatui::layout::Position::new(m.column, m.row))

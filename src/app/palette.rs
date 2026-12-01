@@ -25,7 +25,6 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("Quick reply to a waiting agent", KeyCode::Char('w'), "w"),
     item("Next project needing attention", KeyCode::Tab, "Tab"),
     item("Toggle attention sort", KeyCode::Char('t'), "t"),
-    item("Toggle split view", KeyCode::Char('\\'), "\\"),
     item("Toggle zoom", KeyCode::Char('z'), "z"),
     item("Collapse or expand sidebar", KeyCode::Char('['), "["),
     item("Add project", KeyCode::Char('a'), "a"),
