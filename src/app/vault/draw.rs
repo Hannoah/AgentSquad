@@ -70,17 +70,21 @@ impl App {
         let title = self.vault_title(m);
         let tabs = vault_tab_line(m);
         let (popup, parts, has_editor) =
-            vault_modal_layout(f, &title, tabs, m.has_editor(), m.editor_rows());
+            vault_modal_layout(f, &title, m.has_editor(), m.editor_rows());
         let Some(parts) = parts else {
             return;
         };
 
-        if parts[1].height > 0 {
-            self.draw_vault_list(f, m, popup, parts[0], parts[1]);
+        if parts[0].height > 0 {
+            f.render_widget(Paragraph::new(tabs), parts[0]);
+        }
+
+        if parts[2].height > 0 {
+            self.draw_vault_list(f, m, popup, parts[1], parts[2]);
         }
 
         if let (true, true) = (has_editor, m.has_editor()) {
-            self.draw_vault_editor(f, m, parts[2]);
+            self.draw_vault_editor(f, m, parts[3]);
         }
 
         let can_pick = m.target != VaultTarget::VaultOnly;
@@ -88,7 +92,7 @@ impl App {
             VaultKindState::Skill {
                 confirm_overwrite: Some(names),
                 ..
-            } => skill_overwrite_confirm_line(names),
+            } => skill_overwrite_confirm_line(names, parts[4].width),
             _ if m.confirm_delete.is_some() => vault_delete_confirm_line(
                 m.delete_kind(),
                 m.confirm_delete.as_deref().unwrap_or(""),
@@ -97,6 +101,7 @@ impl App {
                 } else {
                     0
                 },
+                parts[4].width,
             ),
             _ if m.has_editor() => Line::from(Span::styled(
                 m.editor_footer_hint(),
@@ -106,7 +111,7 @@ impl App {
                 "Filter: ".to_string(),
                 &m.filter,
                 " (Enter keeps, Esc clears)".to_string(),
-                usize::from(parts[3].width),
+                usize::from(parts[4].width),
             )),
             _ => vault_footer_line(
                 m.target,
@@ -114,10 +119,10 @@ impl App {
                 can_pick,
                 m.is_env() || m.is_model(),
                 m.is_model(),
-                parts[3].width,
+                parts[4].width,
             ),
         };
-        f.render_widget(Paragraph::new(foot), parts[3]);
+        f.render_widget(Paragraph::new(foot), parts[4]);
     }
 
     fn draw_vault_list(
@@ -437,9 +442,7 @@ impl App {
                         None => ("         ", Color::Reset),
                     };
                     let b_style = if active {
-                        row_style
-                            .fg(b_color)
-                            .add_modifier(ratatui::style::Modifier::BOLD)
+                        row_style.add_modifier(ratatui::style::Modifier::BOLD)
                     } else {
                         Style::default().fg(b_color)
                     };
@@ -596,7 +599,7 @@ impl App {
                     spans.push(Span::styled(
                         badge,
                         if active {
-                            row_style
+                            row_style.add_modifier(ratatui::style::Modifier::BOLD)
                         } else {
                             Style::default().fg(color)
                         },
@@ -855,16 +858,21 @@ impl App {
                         avail,
                     ));
                 } else {
+                    let (before, _, _) = ed.token.render_parts();
+                    let char_len = ed.token.as_str().chars().count();
                     let mut masked = LineInput::new();
-                    let stars = "*".repeat(ed.token.as_str().chars().count());
+                    let stars = "*".repeat(char_len);
                     masked.set(&stars);
+                    for _ in 0..char_len.saturating_sub(before.chars().count()) {
+                        masked.move_left();
+                    }
                     ed_lines.push(render_editor_input_row_ph(
                         "Token",
                         8,
                         &masked,
                         ed.field == 4,
                         avail,
-                        Some("(hidden · v reveals)"),
+                        Some("(hidden · Esc then v reveals)"),
                     ));
                 }
                 ed_lines.push(editor_hint_or_err(&ed.err, ed_w, ed.field == 0));
@@ -921,18 +929,6 @@ fn push_vault_name_detail(
     ));
 }
 
-pub(super) fn toggle_all_picked<'a>(
-    picked: &mut BTreeSet<String>,
-    names: impl Iterator<Item = &'a String>,
-) {
-    let all: Vec<String> = names.cloned().collect();
-    if all.iter().all(|n| picked.contains(n)) {
-        picked.clear();
-    } else {
-        picked.extend(all);
-    }
-}
-
 pub(super) fn step_modal_sel(cur: usize, len: usize, up: bool) -> usize {
     if up {
         cur.saturating_sub(1)
@@ -983,22 +979,19 @@ fn vault_tab_line(m: &VaultModal) -> Line<'static> {
                 .fg(Color::Magenta)
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ));
-    } else {
-        spans.push(Span::raw(" "));
     }
-    Line::from(spans).right_aligned()
+    Line::from(spans)
 }
 
 fn vault_modal_layout(
     f: &mut Frame,
     title: &str,
-    tabs: Line<'static>,
     has_editor_flag: bool,
     editor_rows: u16,
 ) -> (Rect, Option<std::rc::Rc<[Rect]>>, bool) {
     let popup = vault_popup(f.area());
     f.render_widget(ratatui::widgets::Clear, popup);
-    let mut block = Block::default()
+    let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::Cyan))
@@ -1008,9 +1001,6 @@ fn vault_modal_layout(
                 .fg(Color::Cyan)
                 .add_modifier(ratatui::style::Modifier::BOLD),
         )));
-    if popup.width >= 60 {
-        block = block.title_top(tabs);
-    }
     let inner = block.inner(popup);
     f.render_widget(block, popup);
     if inner.height == 0 {
@@ -1018,6 +1008,11 @@ fn vault_modal_layout(
     }
     let compact_editor = has_editor_flag && inner.height < editor_rows + 4;
     let has_editor = has_editor_flag;
+    let tab_h: u16 = if compact_editor {
+        0
+    } else {
+        u16::from(inner.height >= 5)
+    };
     let header_h: u16 = if compact_editor {
         0
     } else {
@@ -1038,6 +1033,7 @@ fn vault_modal_layout(
     let parts = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Length(tab_h),
             Constraint::Length(header_h),
             list_constraint,
             Constraint::Length(editor_h),
@@ -1092,9 +1088,7 @@ fn vault_sync_badge(
     };
     let b_style = if active {
         if matches!(state, Some(SyncState::Differs)) || (state.is_some() && !checked) {
-            row_style
-                .fg(b_color)
-                .add_modifier(ratatui::style::Modifier::BOLD)
+            row_style.add_modifier(ratatui::style::Modifier::BOLD)
         } else {
             row_style
         }
@@ -1209,11 +1203,20 @@ fn editor_hint_or_err(err: &str, max_w: usize, has_toggle: bool) -> Line<'static
     }
 }
 
-fn vault_delete_confirm_line(kind: &str, name: &str, env_projects: usize) -> Line<'static> {
+fn vault_delete_confirm_line(
+    kind: &str,
+    name: &str,
+    env_projects: usize,
+    max_w: u16,
+) -> Line<'static> {
+    let hints = [("y", "deletes"), ("n / Esc", "cancels")];
+    let hint_w = hint_text_len(&hints);
+    let budget = usize::from(max_w).saturating_sub(hint_w + 26).max(6);
+    let shown = fit(&sanitize_chrome_line(name), budget);
     let prompt = if env_projects > 0 {
-        format!("Delete '{name}' from vault & {env_projects} .env?  ")
+        format!("Delete '{shown}' from vault & {env_projects} .env?  ")
     } else {
-        format!("Delete shared {kind} '{name}'?  ")
+        format!("Delete shared {kind} '{shown}'?  ")
     };
     let mut spans = vec![Span::styled(
         prompt,
@@ -1221,30 +1224,24 @@ fn vault_delete_confirm_line(kind: &str, name: &str, env_projects: usize) -> Lin
             .fg(Color::Yellow)
             .add_modifier(ratatui::style::Modifier::BOLD),
     )];
-    spans.extend(hint_spans(&[
-        ("y / Enter", "deletes"),
-        ("n / Esc", "cancels"),
-    ]));
+    spans.extend(hint_spans(&hints));
     Line::from(spans)
 }
 
 /// The skills sync's question: the project's own folders by these names
 /// differ from the vault version, so replacing or deleting them needs a yes.
-fn skill_overwrite_confirm_line(names: &[String]) -> Line<'static> {
+fn skill_overwrite_confirm_line(names: &[String], max_w: u16) -> Line<'static> {
+    let hints = [("y", "replace"), ("n", "keep mine"), ("Esc", "back")];
+    let hint_w = hint_text_len(&hints);
+    let budget = usize::from(max_w).saturating_sub(hint_w + 42).max(6);
+    let shown = fit(&sanitize_chrome_line(&names.join(", ")), budget);
     let mut spans = vec![Span::styled(
-        format!(
-            "{} in this project differ from the vault. Replace?  ",
-            sanitize_chrome_line(&names.join(", "))
-        ),
+        format!("{shown} in this project differ from the vault. Replace?  "),
         Style::default()
             .fg(Color::Yellow)
             .add_modifier(ratatui::style::Modifier::BOLD),
     )];
-    spans.extend(hint_spans(&[
-        ("y / Enter", "replace"),
-        ("n", "keep mine"),
-        ("Esc", "back"),
-    ]));
+    spans.extend(hint_spans(&hints));
     Line::from(spans)
 }
 
@@ -1275,6 +1272,7 @@ fn vault_footer_line(
     if has_test {
         hints.push(("t", "test"));
     }
+    hints.push(("Tab", "tabs"));
     hints.push(("Esc", "close"));
     Line::from(hint_spans(hints_that_fit(&hints, usize::from(width))))
 }

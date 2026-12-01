@@ -116,6 +116,12 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("LLM models", KeyCode::Char('O'), "O", "Vault"),
     item("Servers (ssh)", KeyCode::Char('V'), "V", "Vault"),
     item("Install found update", KeyCode::Char('U'), "U", "System"),
+    item(
+        "Notifications (warnings/errors)",
+        KeyCode::Char('N'),
+        "N",
+        "System",
+    ),
     item("Help", KeyCode::Char('?'), "?", "System"),
     item("Quit", KeyCode::Char('q'), "q", "System"),
 ];
@@ -127,24 +133,35 @@ pub(crate) const PALETTE_ROWS: usize = 12;
 pub(crate) struct Palette {
     pub(crate) query: LineInput,
     pub(crate) sel: usize,
+    pub(crate) top: std::cell::Cell<usize>,
 }
 
 /// Indexes of `PALETTE_ITEMS` matching `query`: every word must appear in
-/// the label (any case), labels starting with the first word ranked first.
-/// An empty query lists everything.
+/// the label or category (any case), label-prefix matches ranked first,
+/// category-only matches ranked after label matches.
 pub(crate) fn palette_matches(query: &str) -> Vec<usize> {
     let q = query.to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
-    let mut hits: Vec<(bool, usize)> = PALETTE_ITEMS
+    let mut hits: Vec<(u8, usize)> = PALETTE_ITEMS
         .iter()
         .enumerate()
         .filter_map(|(i, it)| {
             let label = it.label.to_lowercase();
+            let cat = it.cat.to_lowercase();
             let key = it.key_label.to_lowercase();
-            let ok = words.iter().all(|w| label.contains(w)) || (words.len() == 1 && key == q);
-            ok.then(|| {
+            let label_ok = words.iter().all(|w| label.contains(w));
+            let cat_ok = words.iter().all(|w| label.contains(w) || cat.contains(w));
+            let key_ok = words.len() == 1 && key == q;
+            (cat_ok || key_ok).then(|| {
                 let starts = words.first().is_some_and(|w| label.starts_with(w));
-                (!starts, i)
+                let rank = if starts || key_ok {
+                    0
+                } else if label_ok {
+                    1
+                } else {
+                    2
+                };
+                (rank, i)
             })
         })
         .collect();
@@ -176,7 +193,7 @@ impl App {
 
     pub(crate) fn palette_rect(area: Rect) -> Rect {
         let w = area.width.saturating_sub(8).clamp(44, 64);
-        let h = (PALETTE_ROWS as u16 + 6).min(area.height);
+        let h = (PALETTE_ROWS as u16 + 4).min(area.height);
         fixed_rect(w, h, area)
     }
 
@@ -185,6 +202,7 @@ impl App {
         self.palette = Some(Palette {
             query: LineInput::new(),
             sel: 0,
+            top: std::cell::Cell::new(0),
         });
     }
 
@@ -259,8 +277,9 @@ impl App {
         let query = p.query.as_str();
         let hits = self.palette_hits(&query);
         let inner_h = usize::from(popup.height.saturating_sub(2));
-        let vis_rows = inner_h.saturating_sub(4).clamp(1, PALETTE_ROWS);
-        let top = p.sel.saturating_sub(vis_rows.saturating_sub(1));
+        let vis_rows = inner_h.saturating_sub(2).clamp(1, PALETTE_ROWS);
+        let top = keep_visible(p.top.get(), p.sel, vis_rows);
+        p.top.set(top);
         let inner_w = usize::from(popup.width.saturating_sub(2));
         let (left, cur, right) = p.query.render_parts();
         let (left, cur, right) = input_window(&left, cur, &right, inner_w.saturating_sub(4));
@@ -288,8 +307,9 @@ impl App {
             )));
         }
         let key_col_w = 7usize;
-        let cat_col_w = 9usize;
-        let label_w = inner_w.saturating_sub(key_col_w + cat_col_w + 2).max(12);
+        let show_cat = inner_w >= 34;
+        let cat_col_w = if show_cat { 8usize } else { 0usize };
+        let label_w = inner_w.saturating_sub(1 + cat_col_w + key_col_w);
         for (row, &i) in hits.iter().enumerate().skip(top).take(vis_rows) {
             let it = &PALETTE_ITEMS[i];
             let ok = self.palette_applicable(it);
@@ -307,22 +327,23 @@ impl App {
             };
             let lbl = fit(it.label, label_w);
             let pad = label_w.saturating_sub(width(&lbl));
-            lines.push(Line::from(vec![
-                Span::styled(format!(" {lbl}{}", " ".repeat(pad)), style),
-                Span::styled(format!("{:<8}", it.cat), cat_style),
-                Span::styled(
-                    format!("{:>6} ", it.key_label),
-                    style
-                        .fg(if row == p.sel {
-                            Color::Reset
-                        } else if ok {
-                            Color::Cyan
-                        } else {
-                            Color::DarkGray
-                        })
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                ),
-            ]));
+            let mut spans = vec![Span::styled(format!(" {lbl}{}", " ".repeat(pad)), style)];
+            if show_cat {
+                spans.push(Span::styled(format!("{:<8}", it.cat), cat_style));
+            }
+            spans.push(Span::styled(
+                format!("{:>6} ", it.key_label),
+                style
+                    .fg(if row == p.sel {
+                        Color::Reset
+                    } else if ok {
+                        Color::Cyan
+                    } else {
+                        Color::DarkGray
+                    })
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ));
+            lines.push(Line::from(spans));
         }
         let title = if hits.len() > vis_rows {
             format!(

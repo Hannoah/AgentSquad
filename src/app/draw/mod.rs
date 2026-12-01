@@ -68,8 +68,7 @@ impl App {
             self.draw_collapsed_tooltip(f);
         }
         if self.has_modal() {
-            let full_area = f.area();
-            dim_area(f.buffer_mut(), full_area);
+            dim_area(f.buffer_mut(), vertical[0]);
         }
         if self.mode == Mode::Help {
             self.draw_help(f);
@@ -81,6 +80,7 @@ impl App {
         self.draw_quick_reply(f);
         self.draw_confirms(f);
         self.draw_palette(f);
+        self.draw_notifications(f);
         self.draw_context_menu(f);
         if self.mode == Mode::Add {
             self.draw_add(f);
@@ -114,7 +114,11 @@ impl App {
         };
         f.render_widget(ratatui::widgets::Clear, rect);
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled(text, notice_style(self.message.1)))).block(
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {text} "),
+                notice_style(self.message.1),
+            )))
+            .block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)

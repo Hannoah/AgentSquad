@@ -681,6 +681,8 @@ pub(crate) struct App {
     pub(crate) search: SearchState,
     pub(crate) hangul_hotkey_seen: bool,
     pub(crate) help_scroll: u16,
+    pub(crate) help_max_scroll: std::cell::Cell<u16>,
+    pub(crate) show_notifications: bool,
     /// Arrow keys past the last project land on the Management rows:
     /// `0` = Memory monitor, `1` = Environment Variable, `2` = Skills, `3` = Tools,
     /// `4` = References, `5` = Lessons, `6` = LLM models, `7` = Servers.
@@ -829,6 +831,8 @@ impl App {
             search: SearchState::new(),
             hangul_hotkey_seen: false,
             help_scroll: 0,
+            help_max_scroll: std::cell::Cell::new(0),
+            show_notifications: false,
             mgmt_sel: None,
             jump_buf: String::new(),
             jump_at: Instant::now() - Duration::from_secs(10),
@@ -850,6 +854,7 @@ impl App {
     pub(crate) fn has_overlay(&self) -> bool {
         self.vault_modal.is_some()
             || self.palette.is_some()
+            || self.show_notifications
             || self.history.is_some()
             || self.git_view.is_some()
             || self.gsearch.is_some()
@@ -890,7 +895,7 @@ impl App {
         }
         match self.mode {
             Mode::Manager | Mode::Help => true,
-            Mode::Add => matches!(self.add.field, 1 | 3 | 5 | 6 | 7 | 8 | 9),
+            Mode::Add => matches!(self.add.field, 1 | 3 | 5 | 6 | 7 | 8 | 9 | 10),
             Mode::Focus | Mode::Send | Mode::Filter | Mode::Search => false,
         }
     }
@@ -1323,11 +1328,8 @@ impl App {
                     .push_back((self.message.0.clone(), self.message.1));
             }
         }
-        // Pause expiry while an input mode hides the status message.
-        if matches!(
-            self.mode,
-            Mode::Filter | Mode::Search | Mode::Send | Mode::Add
-        ) {
+        // Pause expiry while a status-line text input hides the status message.
+        if matches!(self.mode, Mode::Filter | Mode::Search | Mode::Send) {
             self.msg_at = Instant::now();
             return;
         }
@@ -1983,6 +1985,7 @@ pub(crate) struct GSearch {
     pub(crate) hits: Vec<GHit>,
     pub(crate) sel: usize,
     pub(crate) top: usize,
+    pub(crate) vis_rows: std::cell::Cell<usize>,
 }
 
 pub(crate) struct History {

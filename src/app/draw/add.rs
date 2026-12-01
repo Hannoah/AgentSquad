@@ -310,7 +310,7 @@ impl App {
         for (i, label, val) in &fields {
             let i = *i;
             let active = i == self.add.field;
-            let locked = (editing && !matches!(i, 0 | 2 | 3 | 5 | 6 | 7 | 8 | 9))
+            let locked = (editing && !matches!(i, 0 | 2 | 3 | 5 | 6 | 7 | 8 | 9 | 10))
                 || (!editing && self.add.kind == Kind::Service && i == 4);
             let mark = if active { ">" } else { " " };
             let label_style = if active {

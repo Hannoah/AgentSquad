@@ -29,10 +29,12 @@ impl App {
         }
         if self.quick_reply.is_some() {
             self.key_quick_reply(k);
+            self.sync_selection_search();
             return;
         }
         if self.palette.is_some() {
             self.key_palette(k, rows, cols);
+            self.sync_selection_search();
             return;
         }
         match self.mode {
@@ -60,6 +62,18 @@ impl App {
         let k = hotkey_event(k);
         if self.context_menu.is_some() {
             self.key_context_menu(k, rows, cols);
+        } else if self.show_notifications {
+            match k.code {
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('N') => {
+                    self.show_notifications = false;
+                }
+                KeyCode::Char('c') => {
+                    self.notifications.clear();
+                    self.show_notifications = false;
+                    self.set_message("Notifications cleared.", Notice::Info);
+                }
+                _ => {}
+            }
         } else if self.history.is_some() {
             self.key_history(k);
         } else if self.git_view.is_some() {
@@ -161,7 +175,7 @@ impl App {
                 }
                 return;
             }
-            KeyCode::Esc => {
+            KeyCode::Esc if k.modifiers.is_empty() => {
                 if let Some(&pi) = self.order.get(self.selected) {
                     if let Some(Some(s)) = self.sessions.get_mut(pi) {
                         if s.scroll > 0 {
@@ -674,7 +688,8 @@ impl App {
     }
 
     pub(super) fn key_help(&mut self, k: KeyEvent) {
-        let max_s = help_lines().len().saturating_sub(1) as u16;
+        let max_s = self.help_max_scroll.get();
+        self.help_scroll = self.help_scroll.min(max_s);
         match hotkey_event(k).code {
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => {
                 self.mode = Mode::Manager;
@@ -723,7 +738,8 @@ impl App {
                 KeyCode::Esc => self.mgmt_sel = None,
                 // No project is highlighted, so project actions have no target.
                 KeyCode::Char(
-                    'm' | 'u' | 'o' | 'b' | 'h' | 'g' | 'e' | 'f' | 'r' | 's' | 'x' | 'd' | 'A',
+                    'm' | 'u' | 'o' | 'b' | 'h' | 'g' | 'e' | 'f' | 'r' | 's' | 'x' | 'd' | 'A'
+                    | 'W' | 'J' | 'F',
                 )
                 | KeyCode::Delete => {
                     self.set_message("Select a project first (↑/↓).", Notice::Info);
@@ -807,6 +823,7 @@ impl App {
             KeyCode::Char('g') if !self.order.is_empty() => self.open_git_view(),
             KeyCode::Char('w') => self.open_quick_reply(),
             KeyCode::Char('M') => self.open_procs(),
+            KeyCode::Char('N') => self.show_notifications = true,
             KeyCode::Char('E') => self.open_env_modal(self.selected_vault_target()),
             KeyCode::Char('K') => self.open_skill_modal(self.selected_vault_target()),
             KeyCode::Char('T') => self.open_tool_modal(self.selected_vault_target()),
@@ -908,7 +925,9 @@ impl App {
             KeyCode::Esc => {
                 if let Some(&pi) = self.order.get(self.selected) {
                     if let Some(Some(s)) = self.sessions.get_mut(pi) {
-                        if !s.status.is_running() {
+                        if s.scroll > 0 {
+                            s.scroll_live();
+                        } else if !s.status.is_running() {
                             s.dismissed_exit = true;
                         }
                     }

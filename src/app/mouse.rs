@@ -84,6 +84,9 @@ impl App {
                     .map(|p| p.query.as_str())
                     .unwrap_or_default();
                 let n = self.palette_hits(&query).len();
+                let vis_rows = usize::from(Self::palette_rect(area.into()).height)
+                    .saturating_sub(4)
+                    .clamp(1, PALETTE_ROWS);
                 if let Some(p) = self.palette.as_mut() {
                     if n > 0 {
                         p.sel = if lines > 0 {
@@ -91,6 +94,7 @@ impl App {
                         } else {
                             (p.sel + 1).min(n - 1)
                         };
+                        p.top.set(keep_visible(p.top.get(), p.sel, vis_rows));
                     }
                 }
                 self.dirty = true;
@@ -100,19 +104,20 @@ impl App {
                 if !popup.contains(at) {
                     self.palette = None;
                 } else {
+                    let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
                     let query = self
                         .palette
                         .as_ref()
                         .map(|p| p.query.as_str())
                         .unwrap_or_default();
                     let hits = self.palette_hits(&query);
-                    let inner_h = usize::from(popup.height.saturating_sub(2));
-                    let vis_rows = inner_h.saturating_sub(4).clamp(1, PALETTE_ROWS);
-                    let sel = self.palette.as_ref().map(|p| p.sel).unwrap_or(0);
-                    let top = sel.saturating_sub(vis_rows.saturating_sub(1));
+                    let vis_rows = usize::from(inner.height)
+                        .saturating_sub(2)
+                        .clamp(1, PALETTE_ROWS);
+                    let top = self.palette.as_ref().map(|p| p.top.get()).unwrap_or(0);
                     // Row 0 = query, Row 1 = blank, Row 2.. = hits
-                    let first_hit_row = popup.y + 3;
-                    if m.row >= first_hit_row {
+                    let first_hit_row = inner.y + 2;
+                    if inner.contains(at) && m.row >= first_hit_row {
                         let vis = usize::from(m.row - first_hit_row);
                         if vis < vis_rows {
                             let idx = top + vis;
@@ -124,6 +129,7 @@ impl App {
                 }
                 self.dirty = true;
             }
+            self.sync_selection_search();
             return;
         }
         if let Some(lines) = wheel_lines(m.kind).filter(|_| self.vault_modal.is_some()) {
@@ -203,7 +209,7 @@ impl App {
                 self.dirty = true;
             }
         } else if let Some(lines) = wheel_lines(m.kind).filter(|_| self.mode == Mode::Help) {
-            let max_s = help_lines().len().saturating_sub(1) as u16;
+            let max_s = self.help_max_scroll.get();
             if lines > 0 {
                 self.help_scroll = self.help_scroll.saturating_sub(1);
             } else {
@@ -211,10 +217,7 @@ impl App {
             }
             self.dirty = true;
         } else if wheel_lines(m.kind).is_some()
-            && (self.quick_reply.is_some()
-                || self.history.is_some()
-                || self.git_view.is_some()
-                || !self.confirm_modals().is_empty())
+            && (self.quick_reply.is_some() || !self.confirm_modals().is_empty())
         {
             // Keep modal popups isolated: wheel events do not leak into the dimmed background.
         } else if let Some(lines) = wheel_lines(m.kind) {
@@ -280,7 +283,14 @@ impl App {
             let answer = self.confirm_modals().last().and_then(|(_, _, lines)| {
                 confirm_click(lines, modal_rect(lines, area.into()), m.column, m.row)
             });
-            if self.vault_modal.is_some() {
+            if self.show_notifications {
+                let lines = self.notification_lines();
+                let rect = modal_rect(&lines, area.into());
+                if !rect.contains(ratatui::layout::Position::new(m.column, m.row)) {
+                    self.show_notifications = false;
+                }
+                self.dirty = true;
+            } else if self.vault_modal.is_some() {
                 self.click_vault_modal(area, m);
                 self.dirty = true;
             } else if let Some(qr) = self.quick_reply.as_mut() {
@@ -342,12 +352,14 @@ impl App {
                     self.gsearch = None;
                     self.dirty = true;
                 } else {
-                    // Row 0 inside the border is the query input line; hit rows start at popup.y + 2.
+                    let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
+                    // Row 0 inside the border is the query input line; hit rows start at inner.y + 1.
                     let top = self.gsearch.as_ref().map(|g| g.top).unwrap_or(0);
+                    let vis_cap = usize::from(inner.height).saturating_sub(2).clamp(1, 10);
                     let empty_q = self.gsearch.as_ref().is_some_and(|g| g.query.is_empty());
-                    if !empty_q && m.row >= popup.y + 2 {
-                        let vis_row = usize::from(m.row - popup.y - 2);
-                        if vis_row < 10 {
+                    if inner.contains(at) && !empty_q && m.row > inner.y {
+                        let vis_row = usize::from(m.row - inner.y - 1);
+                        if vis_row < vis_cap {
                             let i = top + vis_row;
                             let same = self
                                 .gsearch
@@ -452,11 +464,12 @@ impl App {
                         let lines = context_menu_lines_for(&name, running, kind, restart_on_crash);
                         let popup = modal_rect(&lines, area.into());
                         let clicked = ratatui::layout::Position::new(m.column, m.row);
+                        let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
                         if !popup.contains(clicked) {
                             self.context_menu = None;
-                        } else {
+                        } else if inner.contains(clicked) {
                             // Row 0 names the project; rows 1.. are actions.
-                            let rel = m.row.saturating_sub(popup.y + 1) as usize;
+                            let rel = m.row.saturating_sub(inner.y) as usize;
                             let items = context_menu_items_for(running, kind, restart_on_crash);
                             if let Some(&(key, _)) = rel.checked_sub(1).and_then(|i| items.get(i)) {
                                 self.context_menu = None;
@@ -469,14 +482,16 @@ impl App {
             } else if self.mode == Mode::Add {
                 let popup = self.add_popup(area.into());
                 let clicked = ratatui::layout::Position::new(m.column, m.row);
+                let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
                 if !popup.contains(clicked) {
                     if self.add.path.is_empty() && self.add.cmd.is_empty() {
+                        self.add.edit = None;
                         self.mode = Mode::Manager;
                     } else {
                         self.set_message("Press Esc to discard the form.", Notice::Info);
                     }
-                } else {
-                    let rel_y = m.row.saturating_sub(popup.y + 1);
+                } else if inner.contains(clicked) {
+                    let rel_y = m.row.saturating_sub(inner.y);
                     let list_h = self.add_list_h_for(area.height);
                     let max_rows = self.add_pick_rows_for(area.height);
                     let editing = self.add.edit.is_some();
@@ -711,5 +726,6 @@ impl App {
                 self.dirty = true;
             }
         }
+        self.sync_selection_search();
     }
 }

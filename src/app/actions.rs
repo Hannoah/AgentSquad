@@ -582,6 +582,7 @@ impl App {
             hits: Vec::new(),
             sel: 0,
             top: 0,
+            vis_rows: std::cell::Cell::new(10),
         });
         self.dirty = true;
     }
@@ -612,7 +613,7 @@ impl App {
         if let Some(g) = self.gsearch.as_mut() {
             g.hits = hits;
             g.sel = g.sel.min(g.hits.len().saturating_sub(1));
-            g.top = keep_visible(g.top, g.sel, 10);
+            g.top = keep_visible(g.top, g.sel, g.vis_rows.get());
         }
         self.dirty = true;
     }
@@ -661,24 +662,25 @@ impl App {
             return;
         };
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let vis = g.vis_rows.get().max(1);
         match k.code {
             KeyCode::Esc => self.gsearch = None,
             KeyCode::Enter => self.jump_gsearch(),
             KeyCode::Down | KeyCode::Char('n') if k.code == KeyCode::Down || ctrl => {
                 g.sel = (g.sel + 1).min(g.hits.len().saturating_sub(1));
-                g.top = keep_visible(g.top, g.sel, 10);
+                g.top = keep_visible(g.top, g.sel, vis);
             }
             KeyCode::Up | KeyCode::Char('p') if k.code == KeyCode::Up || ctrl => {
                 g.sel = g.sel.saturating_sub(1);
-                g.top = keep_visible(g.top, g.sel, 10);
+                g.top = keep_visible(g.top, g.sel, vis);
             }
             KeyCode::PageDown => {
-                g.sel = (g.sel + 10).min(g.hits.len().saturating_sub(1));
-                g.top = keep_visible(g.top, g.sel, 10);
+                g.sel = (g.sel + vis).min(g.hits.len().saturating_sub(1));
+                g.top = keep_visible(g.top, g.sel, vis);
             }
             KeyCode::PageUp => {
-                g.sel = g.sel.saturating_sub(10);
-                g.top = keep_visible(g.top, g.sel, 10);
+                g.sel = g.sel.saturating_sub(vis);
+                g.top = keep_visible(g.top, g.sel, vis);
             }
             _ => {
                 if g.query.edit_key(k) == Some(true) {

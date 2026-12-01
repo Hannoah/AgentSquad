@@ -190,6 +190,8 @@ impl App {
         let inner = block.inner(popup);
         f.render_widget(block, popup);
         let inner_w = usize::from(inner.width);
+        let vis_rows = usize::from(inner.height).saturating_sub(2).clamp(1, 10);
+        g.vis_rows.set(vis_rows);
         let (left, cur, right) = g.query.render_parts();
         let (left, cur, right) = input_window(&left, cur, &right, inner_w.saturating_sub(3));
         let mut lines: Vec<Line> = vec![Line::from(vec![
@@ -218,7 +220,7 @@ impl App {
             )));
         }
         let top = g.top.min(g.hits.len().saturating_sub(1));
-        for (i, hit) in g.hits.iter().enumerate().skip(top).take(10) {
+        for (i, hit) in g.hits.iter().enumerate().skip(top).take(vis_rows) {
             let name = self
                 .cfg
                 .projects
@@ -245,20 +247,25 @@ impl App {
                 Span::styled(row, style),
             ]));
         }
-        if g.hits.len() > 10 {
+        if g.hits.len() > vis_rows {
             lines.push(Line::from(Span::styled(
                 format!(
                     "…{}-{} of {} sessions",
                     top + 1,
-                    (top + 10).min(g.hits.len()),
+                    (top + vis_rows).min(g.hits.len()),
                     g.hits.len()
                 ),
                 Style::default().add_modifier(ratatui::style::Modifier::DIM),
             )));
         }
         f.render_widget(Paragraph::new(lines), inner);
-        if g.hits.len() > 10 {
-            scrollbar(f, popup, g.hits.len().saturating_sub(9), top);
+        if g.hits.len() > vis_rows {
+            scrollbar(
+                f,
+                popup,
+                g.hits.len().saturating_sub(vis_rows.saturating_sub(1)),
+                top,
+            );
         }
     }
 
@@ -718,20 +725,30 @@ impl App {
             .collect();
         let inner_h = usize::from(popup.height.saturating_sub(2)).max(1);
         let max_scroll = lines.len().saturating_sub(inner_h);
+        self.help_max_scroll
+            .set(max_scroll.min(u16::MAX as usize) as u16);
         let scroll = usize::from(self.help_scroll).min(max_scroll) as u16;
         let total = lines.len();
+        let mut block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(Line::from(Span::styled(
+                " Help (?/Esc closes) ",
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            )));
+        if total > inner_h {
+            block = block.title_bottom(
+                Line::from(Span::styled(
+                    " ↑↓/PgUp/PgDn scroll ",
+                    Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                ))
+                .right_aligned(),
+            );
+        }
         f.render_widget(
-            Paragraph::new(lines).scroll((scroll, 0)).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(Line::from(Span::styled(
-                        " Help (?/Esc closes) ",
-                        Style::default()
-                            .fg(Color::White)
-                            .add_modifier(ratatui::style::Modifier::BOLD),
-                    ))),
-            ),
+            Paragraph::new(lines).scroll((scroll, 0)).block(block),
             popup,
         );
         if total > inner_h {
@@ -827,6 +844,43 @@ impl App {
             ));
         }
         v
+    }
+
+    pub(crate) fn notification_lines(&self) -> Vec<Line<'static>> {
+        let mut lines: Vec<Line<'static>> = if self.notifications.is_empty() {
+            vec![Line::from(Span::styled(
+                "No warnings or errors yet.",
+                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+            ))]
+        } else {
+            self.notifications
+                .iter()
+                .rev()
+                .map(|(text, kind)| {
+                    Line::from(Span::styled(
+                        sanitize_chrome_line(text),
+                        notice_style(*kind),
+                    ))
+                })
+                .collect()
+        };
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled(
+            if self.notifications.is_empty() {
+                "Esc closes"
+            } else {
+                "Esc closes · c clears"
+            },
+            Style::default().add_modifier(ratatui::style::Modifier::DIM),
+        )));
+        lines
+    }
+
+    pub(super) fn draw_notifications(&self, f: &mut Frame) {
+        if !self.show_notifications {
+            return;
+        }
+        modal(f, "Notifications", Color::Yellow, self.notification_lines());
     }
 
     pub(crate) fn draw_confirms(&self, f: &mut Frame) {

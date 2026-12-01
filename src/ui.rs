@@ -316,7 +316,7 @@ pub fn fitted_hints(m: Mode, width: usize) -> Vec<Span<'static>> {
 pub fn add_field_hints(field: usize, width: usize) -> Vec<Span<'static>> {
     match field {
         0 => fitted_hints(Mode::Add, width),
-        1 | 3 | 9 => hint_spans(hints_that_fit(
+        1 | 3 | 9 | 10 => hint_spans(hints_that_fit(
             &[
                 ("Space/←→", "toggle"),
                 ("Tab", "next field"),
@@ -662,8 +662,9 @@ pub fn empty_state_lines(has_projects: bool) -> Vec<String> {
 /// Empty-pane message when projects exist in config, but an active filter
 /// narrowed the list to 0 matches.
 pub fn filtered_empty_state_lines(query: &str) -> Vec<String> {
+    let q = sanitize_chrome_line(query);
     vec![
-        format!("No projects match '{query}'."),
+        format!("No projects match '{q}'."),
         "".into(),
         "Press Esc to clear the filter, or / to edit it.".into(),
     ]
@@ -809,18 +810,28 @@ pub fn vault_popup(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
 }
 pub fn vault_list_rect(popup: ratatui::layout::Rect, editor_h: u16) -> ratatui::layout::Rect {
     let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
-    let header_h: u16 = u16::from(inner.height >= 4);
-    let editor_h: u16 = if editor_h > 0 && inner.height >= editor_h + 4 {
-        editor_h
-    } else {
+    let compact_editor = editor_h > 0 && inner.height < editor_h + 4;
+    let tab_h: u16 = if compact_editor {
         0
+    } else {
+        u16::from(inner.height >= 5)
+    };
+    let header_h: u16 = if compact_editor {
+        0
+    } else {
+        u16::from(inner.height >= 4)
+    };
+    let eff_editor_h: u16 = if compact_editor {
+        inner.height.saturating_sub(1)
+    } else {
+        editor_h
     };
     let h = inner
         .height
-        .saturating_sub(header_h + editor_h + 1)
+        .saturating_sub(tab_h + header_h + eff_editor_h + 1)
         .max(1)
-        .min(inner.height.saturating_sub(header_h));
-    ratatui::layout::Rect::new(inner.x, inner.y + header_h, inner.width, h)
+        .min(inner.height.saturating_sub(tab_h + header_h));
+    ratatui::layout::Rect::new(inner.x, inner.y + tab_h + header_h, inner.width, h)
 }
 pub fn env_popup(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
     vault_popup(area)
@@ -1148,10 +1159,10 @@ pub fn scroll_note_text(scrolled: usize, fresh_output: bool) -> Option<String> {
     }
     if fresh_output {
         Some(format!(
-            "↑ history {scrolled} · new output · Shift+End live"
+            "↑ history {scrolled} · new output · Esc/Shift+End live"
         ))
     } else {
-        Some(format!("↑ history {scrolled} · Shift+End live"))
+        Some(format!("↑ history {scrolled} · Esc/Shift+End live"))
     }
 }
 
@@ -1167,7 +1178,7 @@ pub fn waiting_summary(waiting: &[(String, String)], width: usize) -> Option<Str
     if waiting.len() > 1 {
         out.push_str(&format!(" +{} more", waiting.len() - 1));
     }
-    Some(format!(" {} ", fit(&out, width.saturating_sub(2))))
+    Some(format!(" {} ", fit(&out, width.saturating_sub(4))))
 }
 
 /// Sessions that need attention: crashed exits and errors.

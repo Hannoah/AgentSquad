@@ -457,6 +457,7 @@ fn global_search_lists_sessions_and_jumps() {
         hits: vec![GHit { pi: 0, count: 1 }, GHit { pi: 1, count: 2 }],
         sel: 0,
         top: 0,
+        vis_rows: std::cell::Cell::new(10),
     });
     term.draw(|f| app.draw(f)).unwrap();
     let rendered = screen(&term);
@@ -1454,6 +1455,7 @@ fn skills_modal_asks_before_replacing_a_projects_own_skill() {
             top: Default::default(),
             // Opened from the project, its own `review` reads as picked.
             picked: state.vault_state.keys().cloned().collect(),
+            initial_picked: state.vault_state.keys().cloned().collect(),
             confirm_delete: None,
             filter: LineInput::new(),
             filtering: false,
@@ -1904,6 +1906,7 @@ fn unified_vault_modal_mouse_wheel_paste_and_outside_click() {
         sel: 0,
         top: Default::default(),
         picked: Default::default(),
+        initial_picked: Default::default(),
         confirm_delete: None,
         filter: LineInput::new(),
         filtering: false,
@@ -2195,4 +2198,132 @@ fn sidebar_header_click_is_noop_and_add_tab_leaves_field4() {
     app.add.field = 4;
     app.on_key(key(KeyCode::Tab), 27, 70);
     assert_eq!(app.add.field, 5);
+}
+
+#[test]
+fn attention_sort_flat_list_aligns_row_targets_with_order() {
+    let dir = env::temp_dir();
+    let mut svc_proj = proj("server", dir.to_str().unwrap(), &["pwsh"]);
+    svc_proj.kind = Kind::Service;
+    let cfg = Config {
+        projects: vec![
+            proj("agent-a", dir.to_str().unwrap(), &["claude"]),
+            svc_proj,
+        ],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.toggle_attention_sort();
+    let area = Size::new(100, 30);
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.row_targets.first(), Some(&None));
+    assert_eq!(app.row_targets.get(1), Some(&Some(0)));
+    assert_eq!(app.row_targets.get(2), Some(&Some(1)));
+}
+
+#[test]
+fn vault_tab_dirty_pick_guard_and_filtered_toggle_all() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.on_key(key(KeyCode::Char('E')), 27, 70);
+    app.env_vault.vars = vec![
+        crate::envvault::EnvEntry {
+            key: "ALPHA_KEY".into(),
+            value: "1".into(),
+        },
+        crate::envvault::EnvEntry {
+            key: "BETA_KEY".into(),
+            value: "2".into(),
+        },
+    ];
+    if let Some(m) = app.vault_modal.as_mut() {
+        m.picked.clear();
+        m.initial_picked.clear();
+        m.sel = 0;
+    }
+    app.on_key(key(KeyCode::Char(' ')), 27, 70);
+    app.on_key(key(KeyCode::Tab), 27, 70);
+    assert!(app.vault_modal.as_ref().unwrap().is_env());
+    assert!(app.message.0.contains("Unsaved picks"), "{}", app.message.0);
+
+    // Revert pick, filter to BETA, and press A to toggle only visible rows.
+    app.on_key(key(KeyCode::Char(' ')), 27, 70);
+    app.on_key(key(KeyCode::Char('/')), 27, 70);
+    for ch in ['B', 'E', 'T', 'A'] {
+        app.on_key(key(KeyCode::Char(ch)), 27, 70);
+    }
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    app.on_key(key(KeyCode::Char('A')), 27, 70);
+    let m = app.vault_modal.as_ref().unwrap();
+    assert!(m.picked.contains("BETA_KEY"));
+    assert!(!m.picked.contains("ALPHA_KEY"));
+}
+
+#[test]
+fn add_form_title_border_click_noop_and_field10_ime() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.on_key(key(KeyCode::Char('a')), 27, 70);
+    let area = Size::new(100, 30);
+    let popup = app.add_popup(area.into());
+    app.on_mouse(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            popup.x + 4,
+            popup.y,
+        ),
+        area,
+        27,
+        70,
+    );
+    assert_eq!(app.mode, Mode::Add);
+    assert_eq!(app.add.field, 0);
+
+    app.add.field = 10;
+    assert!(app.wants_ascii_ime());
+}
+
+#[test]
+fn mouse_click_syncs_search_and_narrow_status_preserves_chip() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![
+            proj("alpha", dir.to_str().unwrap(), &["claude"]),
+            proj("beta", dir.to_str().unwrap(), &["claude"]),
+        ],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.search.active = true;
+    app.search.pi = Some(0);
+    app.search.buf.set("err");
+    let area = Size::new(100, 30);
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    app.on_mouse(
+        mouse(MouseEventKind::Down(MouseButton::Left), 4, 3),
+        area,
+        27,
+        70,
+    );
+    assert_eq!(app.selected, 1);
+    assert!(!app.search.active);
+
+    app.sys.total = 32_000_000_000;
+    app.sys.used = 16_000_000_000;
+    app.update_offer = Some("v9.9.9".into());
+    let narrow = Size::new(80, 24);
+    let mut narrow_term = Terminal::new(TestBackend::new(narrow.width, narrow.height)).unwrap();
+    narrow_term.draw(|f| app.draw(f)).unwrap();
+    let out = narrow_term.backend().to_string();
+    assert!(out.contains("MANAGER"), "{out}");
 }

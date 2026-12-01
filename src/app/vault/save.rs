@@ -1,6 +1,14 @@
 use super::*;
 
 impl App {
+    fn sync_filtered_sel(&self, modal: &mut VaultModal, raw_pos: usize) {
+        let indices = self.vault_filtered_indices(modal);
+        modal.sel = indices
+            .iter()
+            .position(|&i| i == raw_pos)
+            .unwrap_or(indices.len());
+    }
+
     pub(super) fn save_env_editor(&mut self, modal: &mut VaultModal) {
         let VaultKindState::Env {
             editor: Some(ed), ..
@@ -51,7 +59,7 @@ impl App {
         }
         self.env_vault = next_vault;
         if let Some(pos) = self.env_vault.vars.iter().position(|v| v.key == valid_key) {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         let entry = self
             .env_vault
@@ -174,7 +182,7 @@ impl App {
             .iter()
             .position(|s| s.name == valid_name)
         {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(valid_name);
@@ -221,7 +229,7 @@ impl App {
                     .any(|t| t.name.eq_ignore_ascii_case(&valid_name))
             {
                 ed.err = format!("{valid_name} already exists.");
-                ed.field = 0;
+                ed.field = 1;
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
@@ -253,7 +261,7 @@ impl App {
             .iter()
             .position(|t| t.name == valid_name)
         {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(valid_name);
@@ -304,7 +312,7 @@ impl App {
                     .any(|r| r.name.eq_ignore_ascii_case(&valid_name))
             {
                 ed.err = format!("{valid_name} already exists.");
-                ed.field = 0;
+                ed.field = 1;
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
@@ -341,7 +349,7 @@ impl App {
             .iter()
             .position(|r| r.name == valid_name)
         {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(valid_name);
@@ -395,7 +403,7 @@ impl App {
         self.models_vault = next_vault;
         modal.picked.remove(&old);
         if let Some(pos) = self.models_vault.models.iter().position(|m| m.name == name) {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         modal.close_editor();
         if modal.target != VaultTarget::VaultOnly {
@@ -451,7 +459,7 @@ impl App {
         }
         self.servers_vault = next;
         if let Some(pos) = self.servers_vault.vars.iter().position(|s| s.key == name) {
-            modal.sel = pos;
+            self.sync_filtered_sel(modal, pos);
         }
         modal.close_editor();
         if let Some(old_addr) = old_addr {

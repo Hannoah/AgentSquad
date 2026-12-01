@@ -43,6 +43,12 @@ impl App {
                 .and_then(|s| s.claude_usage.as_ref())
                 .and_then(|(u, _)| u.ctx_left_pct())
                 .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
+        let sel_badge_w = sel_pi.and_then(|pi| self.cfg.projects.get(pi)).map(|p| {
+            let sel_phase = sel_session.map(|s| s.phase());
+            let (disp_status, _) =
+                pane_status_display(sel_status, sel_uptime, self.tick, p.kind, sel_phase);
+            6 + width(p.kind.as_str()) + width(&disp_status)
+        });
         let mut right_spans: Vec<Span<'static>> = Vec::new();
         let mut top_right_w: usize = 0;
         if panel.width >= 24 && (zoom_active || panel.width >= 48) {
@@ -64,15 +70,21 @@ impl App {
                 if !extra.is_empty() {
                     let prefix = if zoom_active { "· " } else { " " };
                     let text = format!("{prefix}{extra} ");
-                    top_right_w += width(&text);
-                    right_spans.push(Span::styled(
-                        text,
-                        if ctx_low {
-                            Style::default().fg(Color::Yellow)
-                        } else {
-                            Style::default().add_modifier(ratatui::style::Modifier::DIM)
-                        },
-                    ));
+                    let tw = width(&text);
+                    let remaining_if_added = usize::from(panel.width.saturating_sub(2))
+                        .saturating_sub(top_right_w + tw + 1);
+                    let min_left = sel_badge_w.map(|b| b + 4).unwrap_or(0);
+                    if remaining_if_added >= min_left {
+                        top_right_w += tw;
+                        right_spans.push(Span::styled(
+                            text,
+                            if ctx_low {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default().add_modifier(ratatui::style::Modifier::DIM)
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -86,7 +98,7 @@ impl App {
                 let sel_phase = sel_session.map(|s| s.phase());
                 let (disp_status, disp_style) =
                     pane_status_display(sel_status, sel_uptime, self.tick, p.kind, sel_phase);
-                let badge_w = 4 + width(p.kind.as_str()) + width(&disp_status);
+                let badge_w = 6 + width(p.kind.as_str()) + width(&disp_status);
                 let name_budget = left_budget.saturating_sub(badge_w);
                 let raw_name = sanitize_chrome_line(&live_pane_title(p, sel_fg));
                 let raw_branch = sel_pi
@@ -120,9 +132,11 @@ impl App {
             })
             .unwrap_or_else(|| {
                 if !self.cfg.projects.is_empty() && !self.filter_buf.is_empty() {
+                    let q = sanitize_chrome_line(&self.filter_buf.as_str());
+                    let q_fit = fit(&q, left_budget.saturating_sub(22).max(4));
                     Line::from(vec![
                         Span::styled(
-                            format!("Filter: \"{}\"", self.filter_buf.as_str()),
+                            format!("Filter: \"{q_fit}\""),
                             Style::default().add_modifier(ratatui::style::Modifier::BOLD),
                         ),
                         Span::raw(" ["),
@@ -146,43 +160,17 @@ impl App {
         if !right_spans.is_empty() {
             block = block.title_top(Line::from(right_spans).right_aligned());
         }
-        if let Some(scroll) = scroll_note.filter(|_| panel.width >= 30) {
-            block = block.title_bottom(
-                Line::from(Span::styled(
-                    format!(" {scroll} "),
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                ))
-                .right_aligned(),
-            );
-        }
-        if self.search.active && self.search.pi == sel_pi && !self.search.buf.is_empty() {
-            let label = if self.search.matches.is_empty() {
-                format!(" Find \"{}\": 0 · Esc ", fit(&self.search.buf.as_str(), 12))
-            } else {
-                format!(
-                    " Find \"{}\": {}/{} · F3/⇧F3 · Esc ",
-                    fit(&self.search.buf.as_str(), 12),
-                    self.search.idx + 1,
-                    self.search.matches.len()
-                )
-            };
-            block = block.title_bottom(Line::from(Span::styled(
-                label,
+        let mut bottom_right: Vec<Span<'static>> = Vec::new();
+        let mut bottom_right_w: usize = 0;
+        if let Some(scroll) = scroll_note.as_ref().filter(|_| panel.width >= 30) {
+            let s_text = format!(" {scroll} ");
+            bottom_right_w += width(&s_text);
+            bottom_right.push(Span::styled(
+                s_text,
                 Style::default()
-                    .fg(if self.search.matches.is_empty() {
-                        Color::Red
-                    } else {
-                        Color::Black
-                    })
-                    .bg(if self.search.matches.is_empty() {
-                        Color::Reset
-                    } else {
-                        Color::Yellow
-                    })
+                    .fg(Color::Yellow)
                     .add_modifier(ratatui::style::Modifier::BOLD),
-            )));
+            ));
         }
         // Exited session banner sits in the bottom border so it never hides
         // the final line of stdout/stderr.
@@ -193,22 +181,59 @@ impl App {
                 } else {
                     Color::DarkGray
                 };
-                block = block.title_bottom(
-                    Line::from(vec![
-                        Span::styled(
-                            format!(" {} ", s.status),
-                            Style::default()
-                                .fg(Color::White)
-                                .bg(bg)
-                                .add_modifier(ratatui::style::Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            " Enter/r restart · Esc dismiss ",
-                            Style::default().add_modifier(ratatui::style::Modifier::DIM),
-                        ),
-                    ])
-                    .right_aligned(),
-                );
+                let status_text = format!(" {} ", s.status);
+                let hint_text = if scroll_note.is_some() || panel.width < 48 {
+                    " r restart "
+                } else {
+                    " Enter/r restart · Esc dismiss "
+                };
+                bottom_right_w += width(&status_text) + width(hint_text);
+                bottom_right.push(Span::styled(
+                    status_text,
+                    Style::default()
+                        .fg(Color::White)
+                        .bg(bg)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                ));
+                bottom_right.push(Span::styled(
+                    hint_text,
+                    Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                ));
+            }
+        }
+        if !bottom_right.is_empty() {
+            block = block.title_bottom(Line::from(bottom_right).right_aligned());
+        }
+        if self.search.active && self.search.pi == sel_pi && !self.search.buf.is_empty() {
+            let find_budget = usize::from(panel.width.saturating_sub(2))
+                .saturating_sub(bottom_right_w + usize::from(bottom_right_w > 0));
+            if find_budget >= 10 {
+                let q = sanitize_chrome_line(&self.search.buf.as_str());
+                let q_fit = fit(&q, find_budget.saturating_sub(24).clamp(1, 12));
+                let label = if self.search.matches.is_empty() {
+                    format!(" Find \"{q_fit}\": 0 · Esc ")
+                } else {
+                    format!(
+                        " Find \"{q_fit}\": {}/{} · F3/⇧F3 · Esc ",
+                        self.search.idx + 1,
+                        self.search.matches.len()
+                    )
+                };
+                block = block.title_bottom(Line::from(Span::styled(
+                    fit(&label, find_budget),
+                    Style::default()
+                        .fg(if self.search.matches.is_empty() {
+                            Color::Red
+                        } else {
+                            Color::Black
+                        })
+                        .bg(if self.search.matches.is_empty() {
+                            Color::Reset
+                        } else {
+                            Color::Yellow
+                        })
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                )));
             }
         }
         let inner = block.inner(panel);
@@ -261,7 +286,7 @@ impl App {
                 scrollbar(
                     f,
                     panel,
-                    scrollback_len,
+                    scrollback_len + 1,
                     scrollback_len.saturating_sub(s.scroll),
                 );
             }
@@ -345,7 +370,12 @@ impl App {
             let pad = inner.height.saturating_sub(card.len() as u16) / 2;
             let mut lines: Vec<Line> = (0..pad).map(|_| Line::from("")).collect();
             lines.extend(card);
-            f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
+            f.render_widget(
+                Paragraph::new(lines)
+                    .alignment(Alignment::Center)
+                    .wrap(ratatui::widgets::Wrap { trim: true }),
+                inner,
+            );
         } else {
             let body = if sel_pi.is_some_and(|pi| self.is_starting(pi)) {
                 vec![format!("{} Starting…", spinner_frame(self.tick))]
@@ -371,7 +401,12 @@ impl App {
                     )));
                 }
             }
-            f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), inner);
+            f.render_widget(
+                Paragraph::new(lines)
+                    .alignment(Alignment::Center)
+                    .wrap(ratatui::widgets::Wrap { trim: true }),
+                inner,
+            );
         }
     }
 }

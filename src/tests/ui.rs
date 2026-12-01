@@ -878,7 +878,7 @@ fn scroll_note_names_history_and_fresh_output() {
     assert_eq!(scroll_note_text(0, true), None);
     assert_eq!(
         scroll_note_text(3, false),
-        Some("↑ history 3 · Shift+End live".to_string())
+        Some("↑ history 3 · Esc/Shift+End live".to_string())
     );
     let fresh = scroll_note_text(3, true).unwrap();
     assert!(fresh.contains("new output"), "got {fresh:?}");
@@ -1012,4 +1012,5 @@ fn add_field_hints_and_popup_footer_adapt_to_context() {
     let narrow = popup_footer_line(hints, 18).to_string();
     assert!(narrow.contains("pick"));
     assert!(!narrow.contains("closes"));
+    assert!(text(add_field_hints(10, 80)).contains("toggle"));
 }

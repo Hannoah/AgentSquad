@@ -35,8 +35,9 @@ impl App {
             let fg = sess.and_then(|s| s.fg_name.as_deref());
             let name = sanitize_chrome_line(live_name(p, fg));
             let max_tip = usize::from(f.area().width.saturating_sub(self.side_rect.right()));
+            let name_cap = max_tip.saturating_sub(14).max(8).min(max_tip);
             spans.push(Span::styled(
-                fit(&format!(" {} · {name} ", target + 1), max_tip),
+                fit(&format!(" {} · {name} ", target + 1), name_cap),
                 Style::default()
                     .fg(kind_color(p.kind))
                     .add_modifier(ratatui::style::Modifier::BOLD),
@@ -72,7 +73,8 @@ impl App {
                     } else {
                         st
                     };
-                    spans.push(Span::styled(format!("{} ", s.status), st));
+                    let status_s = sanitize_chrome_line(&s.status.to_string());
+                    spans.push(Span::styled(format!("{} ", fit(&status_s, max_tip)), st));
                 }
             } else {
                 spans.push(Span::styled(
@@ -121,12 +123,55 @@ impl App {
             .iter()
             .map(|o| o.as_ref().map(|s| s.status.is_running()).unwrap_or(false))
             .collect();
-        for (title, k) in [("Agents", Kind::Agent), ("Services", Kind::Service)] {
-            let (up, total) = group_counts(&self.cfg.projects, &running, k);
-            let hdr = if collapsed {
-                compact_group_header(k, up, total)
-            } else {
-                group_header(title, k, up, total)
+        let groups: Vec<(&str, Option<Kind>)> = if self.attention_sort {
+            vec![("Attention", None)]
+        } else {
+            vec![
+                ("Agents", Some(Kind::Agent)),
+                ("Services", Some(Kind::Service)),
+            ]
+        };
+        for (title, kind_filter) in groups {
+            let hdr = match kind_filter {
+                Some(k) => {
+                    let (up, total) = group_counts(&self.cfg.projects, &running, k);
+                    if collapsed {
+                        compact_group_header(k, up, total)
+                    } else {
+                        group_header(title, k, up, total)
+                    }
+                }
+                None => {
+                    let up = self.order.iter().filter(|&&pi| running[pi]).count();
+                    let total = self.order.len();
+                    if collapsed {
+                        Line::from(vec![
+                            Span::styled(
+                                "!",
+                                Style::default()
+                                    .fg(Color::Yellow)
+                                    .add_modifier(ratatui::style::Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                format!("{up}/{total}"),
+                                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                            ),
+                        ])
+                    } else {
+                        Line::from(vec![
+                            Span::styled(
+                                title.to_string(),
+                                Style::default()
+                                    .fg(Color::Yellow)
+                                    .add_modifier(ratatui::style::Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                format!(" ({up}/{total})"),
+                                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                            ),
+                        ])
+                    }
+                }
             };
             items.push(ListItem::new(hdr));
             targets.push(None);
@@ -134,11 +179,12 @@ impl App {
             for &pi in self
                 .order
                 .iter()
-                .filter(|&&i| self.cfg.projects[i].kind == k)
+                .filter(|&&i| kind_filter.is_none_or(|k| self.cfg.projects[i].kind == k))
             {
                 any = true;
                 n += 1;
                 let p = &self.cfg.projects[pi];
+                let k = p.kind;
                 let sess = self.sessions[pi].as_ref();
                 let is_running = sess.is_some_and(|s| s.status.is_running());
                 let needs_att = sess.is_some_and(|s| s.status.needs_attention());
@@ -293,7 +339,9 @@ impl App {
                     st
                 };
                 let detail_style = if Some(pi) == sel_pi {
-                    Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
+                    Style::default()
+                        .remove_modifier(ratatui::style::Modifier::BOLD)
+                        .add_modifier(ratatui::style::Modifier::REVERSED)
                 } else {
                     Style::default().add_modifier(ratatui::style::Modifier::DIM)
                 };
@@ -412,7 +460,7 @@ impl App {
                     items.push(ListItem::new(Line::from(vec![
                         sub_bar,
                         Span::styled(
-                            fit(ask, inner_w.saturating_sub(3)),
+                            fit(&sanitize_chrome_line(ask), inner_w.saturating_sub(3)),
                             Style::default().fg(Color::Yellow),
                         ),
                     ])));
@@ -422,7 +470,7 @@ impl App {
                 targets.push(None);
                 let empty_msg = if collapsed {
                     "  -"
-                } else if self.cfg.projects.is_empty() && k == Kind::Agent {
+                } else if self.cfg.projects.is_empty() && kind_filter == Some(Kind::Agent) {
                     "  (none · a to add)"
                 } else {
                     "  (none)"
@@ -486,7 +534,7 @@ impl App {
             if has_prompt_sub {
                 self.list_offset = keep_visible(self.list_offset, sr + 1, visible_rows);
             }
-            let top_target = if self.selected == 0 {
+            let top_target = if self.mgmt_sel.is_none() && self.selected == 0 {
                 0
             } else if sr > 0 && targets[sr - 1].is_none() {
                 sr - 1
@@ -496,7 +544,9 @@ impl App {
             self.list_offset = keep_visible(self.list_offset, top_target, visible_rows);
             self.list_offset = keep_visible(self.list_offset, sr, visible_rows);
         }
-        self.list_offset = self.list_offset.min(total_items.saturating_sub(1));
+        self.list_offset = self
+            .list_offset
+            .min(total_items.saturating_sub(visible_rows));
         self.row_targets = targets;
         let mut window = items.split_off(self.list_offset);
         window.truncate(visible_rows);
