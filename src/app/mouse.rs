@@ -61,6 +61,14 @@ impl App {
         if matches!(m.kind, MouseEventKind::Down(_)) || wheel_lines(m.kind).is_some() {
             self.sel = None; // the cells would no longer match the text
         }
+        // The palette is keyboard-only: a click closes it and does nothing else.
+        if self.palette.is_some() {
+            if matches!(m.kind, MouseEventKind::Down(_)) {
+                self.palette = None;
+                self.dirty = true;
+            }
+            return;
+        }
         if let Some(lines) = wheel_lines(m.kind).filter(|_| self.vault_modal.is_some()) {
             self.wheel_vault_modal(lines > 0);
             self.dirty = true;
@@ -316,6 +324,11 @@ impl App {
                     self.confirm_restart = None;
                     self.dirty = true;
                 }
+            } else if self.confirm_merge.is_some() {
+                if outside_modal {
+                    self.confirm_merge = None;
+                    self.dirty = true;
+                }
             } else if self.confirm_quit {
                 if outside_modal {
                     self.confirm_quit = false;
@@ -476,6 +489,16 @@ impl App {
                 } else if let Some(&pi) = self.order.get(self.selected) {
                     self.open_session(pi, rows, cols);
                 }
+                self.dirty = true;
+            } else if let Some(i) = self
+                .tile_rects
+                .iter()
+                .filter(|(pi, _)| self.order.get(self.selected) != Some(pi))
+                .find(|(_, r)| r.contains(ratatui::layout::Position::new(m.column, m.row)))
+                .and_then(|(pi, _)| self.order.iter().position(|x| x == pi))
+            {
+                // Split view: a click on another tile makes it the active one.
+                self.selected = i;
                 self.dirty = true;
             } else if self
                 .pane_rect

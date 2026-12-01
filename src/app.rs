@@ -46,7 +46,9 @@ pub(crate) mod actions;
 pub(crate) mod draw;
 pub(crate) mod keys;
 pub(crate) mod mouse;
+pub(crate) mod palette;
 pub(crate) mod vault;
+pub(crate) use palette::*;
 pub(crate) use vault::*;
 
 /// The memory monitor: biggest processes, the picked row, and the process
@@ -518,6 +520,75 @@ pub(crate) fn newest_plan_limits<'a>(
         .max_by_key(|p| p.at)
 }
 
+impl App {
+    /// Re-read every local project's branch; marks the screen dirty when one
+    /// changed (an agent switched branches).
+    pub(crate) fn refresh_branches(&mut self) {
+        self.branches_at = Some(Instant::now());
+        let mut fresh = HashMap::new();
+        for p in &self.cfg.projects {
+            if remote(&p.path).is_none() && !fresh.contains_key(&p.path) {
+                fresh.insert(p.path.clone(), crate::worktree::head_branch(&p.path));
+            }
+        }
+        if fresh != self.branches {
+            self.branches = fresh;
+            self.dirty = true;
+        }
+    }
+
+    /// The branch project `pi` is on, if it is in a git repository.
+    pub(crate) fn branch_of(&self, pi: usize) -> Option<&str> {
+        let p = self.cfg.projects.get(pi)?;
+        self.branches.get(&p.path)?.as_deref()
+    }
+}
+
+/// Sessions split view shows at once.
+pub(crate) const SPLIT_MAX: usize = 4;
+
+/// Tile rectangles for split view in `pane`, for `SPLIT_MAX` slots: two side
+/// by side (stacked when the pane is narrow), three as two over one, four as
+/// a 2x2 grid. Callers zip with the tiles, so extra rectangles are unused.
+pub(crate) fn split_rects_for(pane: Rect, n: usize) -> Vec<Rect> {
+    let halves = |r: Rect, horizontal: bool| {
+        Layout::default()
+            .direction(if horizontal {
+                Direction::Horizontal
+            } else {
+                Direction::Vertical
+            })
+            .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
+            .split(r)
+    };
+    match n {
+        0 | 1 => vec![pane],
+        2 => {
+            // Side by side needs room for two readable terminals.
+            let wide = pane.width >= 100 || pane.width / 2 >= pane.height * 2;
+            halves(pane, wide).to_vec()
+        }
+        3 => {
+            let rows = halves(pane, false);
+            let top = halves(rows[0], true);
+            vec![top[0], top[1], rows[1]]
+        }
+        _ => {
+            let rows = halves(pane, false);
+            let mut v = halves(rows[0], true).to_vec();
+            v.extend(halves(rows[1], true).iter());
+            v
+        }
+    }
+}
+
+impl App {
+    /// The split rectangles for the current tiles in `pane`.
+    pub(crate) fn split_rects_now(&self, pane: Rect) -> Vec<Rect> {
+        split_rects_for(pane, self.split_tiles().len())
+    }
+}
+
 pub(crate) struct App {
     pub(crate) cfg: Config,
     pub(crate) sessions: Vec<Option<Session>>,
@@ -544,6 +615,8 @@ pub(crate) struct App {
     pub(crate) confirm_stop: Option<usize>,
     pub(crate) confirm_remove: Option<usize>,
     pub(crate) confirm_restart: Option<usize>,
+    /// Merge a worktree agent's branch back and remove it (`J`).
+    pub(crate) confirm_merge: Option<usize>,
     /// Right-click quick-action menu target, if open.
     pub(crate) context_menu: Option<usize>,
     pub(crate) context_sel: usize,
@@ -575,6 +648,18 @@ pub(crate) struct App {
     /// The Claude plan's 5-hour and 7-day limits from the newest status line
     /// snapshot any session wrote, kept after that session ends.
     pub(crate) plan_limits: Option<PlanLimits>,
+    /// Branch checked out per project folder (read from `.git/HEAD`), and
+    /// when it was last read.
+    pub(crate) branches: HashMap<std::path::PathBuf, Option<String>>,
+    pub(crate) branches_at: Option<Instant>,
+    /// `t`: list projects needing attention first (flat, no command tree).
+    pub(crate) attention_sort: bool,
+    /// `\`: split view, several sessions tiled in the pane.
+    pub(crate) split: bool,
+    /// Last drawn split tiles: project index and its pane rectangle.
+    pub(crate) tile_rects: Vec<(usize, Rect)>,
+    /// The command palette (`:`), open over the manager.
+    pub(crate) palette: Option<Palette>,
     /// Worktree agents being created on a worker (`W`).
     pub(crate) wt_tx: mpsc::Sender<crate::worktree::Done>,
     pub(crate) wt_rx: mpsc::Receiver<crate::worktree::Done>,
@@ -720,6 +805,7 @@ impl App {
             confirm_stop: None,
             confirm_remove: None,
             confirm_restart: None,
+            confirm_merge: None,
             context_menu: None,
             context_sel: 0,
             confirm_quit: false,
@@ -746,6 +832,12 @@ impl App {
             nudge_tx,
             nudge_rx,
             plan_limits: None,
+            branches: HashMap::new(),
+            branches_at: None,
+            attention_sort: false,
+            split: false,
+            tile_rects: Vec::new(),
+            palette: None,
             wt_tx,
             wt_rx,
             update_offer: None,
@@ -793,6 +885,7 @@ impl App {
     /// True when any overlay popup (other than `Mode::Help` / `Mode::Add`) is open.
     pub(crate) fn has_overlay(&self) -> bool {
         self.vault_modal.is_some()
+            || self.palette.is_some()
             || self.history.is_some()
             || self.git_view.is_some()
             || self.gsearch.is_some()
@@ -804,6 +897,7 @@ impl App {
             || self.confirm_stop.is_some()
             || self.confirm_remove.is_some()
             || self.confirm_restart.is_some()
+            || self.confirm_merge.is_some()
             || self.confirm_update
             || self.confirm_apply
     }
@@ -1100,6 +1194,9 @@ impl App {
         let query = self.filter_buf.as_str().to_string();
         let sel_pi = self.order.get(self.selected).copied();
         self.order = apply_filter_live(&self.cfg.projects, &live, &query);
+        if self.attention_sort {
+            self.order = attention_order(&self.order, &live);
+        }
         self.selected = sel_pi
             .and_then(|pi| self.order.iter().position(|&x| x == pi))
             .unwrap_or(0);
@@ -1108,13 +1205,120 @@ impl App {
 
     /// Drop any active filter while keeping the currently selected project selected.
     pub(crate) fn clear_filter(&mut self) {
-        let sel_pi = self.order.get(self.selected).copied();
         self.filter_buf.clear();
         self.refresh_prefixes();
-        self.order = display_order(&self.cfg.projects);
+        self.refresh_filter();
+    }
+
+    /// Keep the attention order current as sessions change state; the
+    /// selection stays on its project. True when rows moved.
+    pub(crate) fn resort_attention(&mut self) -> bool {
+        if !self.attention_sort {
+            return false;
+        }
+        let live: Vec<FilterLive> = (0..self.cfg.projects.len())
+            .map(|pi| self.live_facts(pi))
+            .collect();
+        let sorted = attention_order(&self.order, &live);
+        if sorted == self.order {
+            return false;
+        }
+        let sel_pi = self.order.get(self.selected).copied();
+        self.order = sorted;
         self.selected = sel_pi
             .and_then(|pi| self.order.iter().position(|&x| x == pi))
             .unwrap_or(0);
+        true
+    }
+
+    /// The projects split view tiles: up to four running (or starting)
+    /// sessions in sidebar order, always including the selected one. Fewer
+    /// than two (or a selection that is not running) means no split.
+    pub(crate) fn split_tiles(&self) -> Vec<usize> {
+        if !self.split {
+            return Vec::new();
+        }
+        let live = |pi: usize| slot_running(&self.sessions, pi) || self.is_starting(pi);
+        let mut tiles: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&pi| live(pi))
+            .take(SPLIT_MAX)
+            .collect();
+        if let Some(&sel) = self.order.get(self.selected) {
+            // A stopped selection shows alone: its card, not others' tiles.
+            if !live(sel) {
+                return Vec::new();
+            }
+            if !tiles.contains(&sel) {
+                if tiles.len() == SPLIT_MAX {
+                    tiles.pop();
+                }
+                tiles.push(sel);
+            }
+        }
+        tiles
+    }
+
+    /// Size each tiled session's terminal to its tile, and every other one
+    /// to the whole pane. `pane` is the pane's outer rectangle.
+    pub(crate) fn sync_tile_sizes(&mut self, pane: Rect) {
+        let tiles = self.split_tiles();
+        let rects = if tiles.len() >= 2 {
+            split_rects_for(pane, tiles.len())
+        } else {
+            Vec::new()
+        };
+        let (full_rows, full_cols) = self.pane;
+        for pi in 0..self.sessions.len() {
+            let want = match tiles.iter().position(|&t| t == pi) {
+                Some(i) if !rects.is_empty() => (
+                    rects[i].height.saturating_sub(2).max(1),
+                    rects[i].width.saturating_sub(2).max(1),
+                ),
+                _ => (full_rows, full_cols),
+            };
+            if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                let (r, c) = s.parser.screen().size();
+                if (r.get(), c.get()) != want && want != (0, 0) {
+                    let _ = s.resize(want.0, want.1);
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// `\`: switch split view on or off.
+    pub(crate) fn toggle_split(&mut self) {
+        self.split = !self.split;
+        self.sel = None;
+        let n = self.split_tiles().len();
+        self.message = (
+            if !self.split {
+                "Single pane".to_string()
+            } else if n < 2 {
+                "Split view on: it tiles once two sessions run (\\ turns it off)".to_string()
+            } else {
+                format!("Split view: {n} sessions, keys go to the selected one (\\ turns it off)")
+            },
+            Notice::Info,
+        );
+    }
+
+    /// `t`: switch the attention order on or off.
+    pub(crate) fn toggle_attention_sort(&mut self) {
+        self.attention_sort = !self.attention_sort;
+        self.refresh_filter();
+        self.message = (
+            if self.attention_sort {
+                "Sorted by attention: waiting, failed, finished first (t undoes)"
+            } else {
+                "Usual order with the command tree"
+            }
+            .to_string(),
+            Notice::Info,
+        );
     }
 
     pub(crate) fn refresh_prefixes(&mut self) {
@@ -1276,6 +1480,15 @@ impl App {
         if limits != self.plan_limits {
             self.plan_limits = limits;
             self.dirty = true;
+        }
+        if self.resort_attention() {
+            self.dirty = true;
+        }
+        if self
+            .branches_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+        {
+            self.refresh_branches();
         }
         while let Ok(done) = self.wt_rx.try_recv() {
             self.finish_worktree(done);
@@ -1994,6 +2207,14 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
         if (rows, cols) != app.pane {
             app.resize_sessions(rows, cols);
         }
+        // Split view sizes each tiled terminal to its tile.
+        let side = app.side_w(area.width);
+        app.sync_tile_sizes(Rect::new(
+            side,
+            0,
+            area.width.saturating_sub(side),
+            area.height.saturating_sub(1),
+        ));
         app.animate();
         app.start_initial(rows, cols);
         app.pump();

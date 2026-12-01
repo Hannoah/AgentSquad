@@ -67,9 +67,82 @@ impl App {
         )
     }
 
+    /// Ask to merge worktree agent `pi`'s branch back (`J`).
+    pub(super) fn begin_merge_back(&mut self, pi: usize) {
+        if self.cfg.projects[pi].worktree {
+            self.confirm_merge = Some(pi);
+        } else {
+            self.message = (
+                "Only worktree agents (made with W) merge back".to_string(),
+                Notice::Info,
+            );
+        }
+    }
+
+    pub(super) fn key_confirm_merge(&mut self, k: KeyEvent) {
+        match confirm_key(k.code) {
+            Some(true) => {
+                let Some(pi) = self.confirm_merge.take() else {
+                    return;
+                };
+                let p = &self.cfg.projects[pi];
+                let (name, path, tx) = (p.name.clone(), p.path.clone(), self.wt_tx.clone());
+                // Its files must be free before git touches them.
+                self.stop_slot(pi, "merging back");
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let result = crate::worktree::merge_back_and_remove(&path, &name);
+                    let _ = tx.send(crate::worktree::Done::MergedBack { name, result });
+                });
+                self.message = ("Merging back...".to_string(), Notice::Info);
+            }
+            Some(false) => self.confirm_merge = None,
+            None => {}
+        }
+    }
+
+    /// A merge back finished: drop the project when its worktree is gone.
+    fn finish_merge_back(&mut self, name: &str, result: Result<(String, bool), String>) {
+        let (note, removed) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                self.message = (e, Notice::Error);
+                return;
+            }
+        };
+        let pi = self
+            .cfg
+            .projects
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name));
+        if let (true, Some(pi)) = (removed, pi) {
+            match persist_remove(name) {
+                Ok(()) => {
+                    remove_project(&mut self.cfg.projects, &mut self.sessions, pi);
+                    self.refresh_prefixes();
+                    self.refresh_filter();
+                    ledger::write_rosters(&self.cfg.projects);
+                }
+                Err(e) => {
+                    self.message = (
+                        format!("{note}; unregistering failed: {e:#}"),
+                        Notice::Error,
+                    );
+                    return;
+                }
+            }
+        }
+        self.branches_at = None;
+        self.message = (note, if removed { Notice::Info } else { Notice::Warn });
+    }
+
     /// A worker finished: register the new worktree agent, or say why not.
     pub(crate) fn finish_worktree(&mut self, done: crate::worktree::Done) {
         let (source, branch, work) = match done {
+            crate::worktree::Done::MergedBack { name, result } => {
+                self.finish_merge_back(&name, result);
+                return;
+            }
             crate::worktree::Done::Removed { name, result } => {
                 self.message = match result {
                     Ok(dir) => (

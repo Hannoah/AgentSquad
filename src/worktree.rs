@@ -25,6 +25,12 @@ pub enum Done {
         name: String,
         result: Result<PathBuf, String>,
     },
+    /// Project `name`'s branch was merged back: what happened, and whether
+    /// its worktree is gone (then the project goes too); or why nothing was.
+    MergedBack {
+        name: String,
+        result: Result<(String, bool), String>,
+    },
 }
 
 /// Run git in `dir`; stdout on success, git's own message on failure.
@@ -169,13 +175,8 @@ pub fn remove(path: &Path, name: &str) -> Result<PathBuf, String> {
     if !only_squad_files(&status) {
         return Err("it has uncommitted changes".into());
     }
-    let common = git(
-        &root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    let common = native(&common);
     // Run from the main repository: a worktree cannot remove itself.
-    let main = common.parent().unwrap_or(&common).to_path_buf();
+    let main = main_checkout(&root)?;
     let ledger = path.join(crate::ledger::DIR);
     if ledger.is_dir() {
         let archive = main.join(crate::ledger::DIR).join("archive");
@@ -275,5 +276,113 @@ pub fn copy_env(source: &Path, work: &Path) {
     let (from, to) = (source.join(".env"), work.join(".env"));
     if from.is_file() && !to.exists() {
         let _ = std::fs::copy(from, to);
+    }
+}
+
+/// The branch checked out in the repository holding `path`, read straight
+/// from `.git/HEAD` (no git process, so it is cheap enough to poll): the
+/// branch name, or a short commit id when HEAD is detached.
+pub fn head_branch(path: &Path) -> Option<String> {
+    let (dir, dot_git) = path
+        .ancestors()
+        .map(|d| (d, d.join(".git")))
+        .find(|(_, g)| g.exists())?;
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        // A worktree or submodule: `.git` is a file naming the real one.
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        let target = Path::new(target);
+        if target.is_absolute() {
+            target.to_path_buf()
+        } else {
+            dir.join(target)
+        }
+    };
+    parse_head(&std::fs::read_to_string(git_dir.join("HEAD")).ok()?)
+}
+
+/// `ref: refs/heads/main` -> `main`; a bare commit id -> its first 7 digits.
+pub fn parse_head(text: &str) -> Option<String> {
+    let line = text.lines().next()?.trim();
+    if let Some(r) = line.strip_prefix("ref:") {
+        let r = r.trim();
+        return Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string());
+    }
+    (line.len() >= 7 && line.chars().all(|c| c.is_ascii_hexdigit())).then(|| line[..7].to_string())
+}
+
+/// The repository's main checkout, for a linked worktree at `root`.
+fn main_checkout(root: &Path) -> Result<PathBuf, String> {
+    let common = git(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let common = native(&common);
+    Ok(common.parent().unwrap_or(&common).to_path_buf())
+}
+
+/// What a merge back did: `branch` merged into `base` in the main checkout.
+#[derive(Debug, PartialEq)]
+pub struct Merged {
+    pub branch: String,
+    pub base: String,
+    pub main: PathBuf,
+}
+
+/// Merge the branch of the linked worktree holding `path` into the branch
+/// the repository's main checkout is on. Both checkouts must hold no work of
+/// the person's beyond commits (squad's own files aside). A merge that
+/// conflicts is aborted, so either the branch is merged or nothing changed.
+pub fn merge_back(path: &Path) -> Result<Merged, String> {
+    let root = linked_root(path).ok_or("Not a linked git worktree")?;
+    let branch = branch(&root).ok_or("The worktree is not on a branch")?;
+    if !only_squad_files(&git(&root, &["status", "--porcelain", "-uall"])?) {
+        return Err(format!(
+            "{branch} has uncommitted changes: commit them first"
+        ));
+    }
+    let main = main_checkout(&root)?;
+    let base = self::branch(&main).ok_or("The main checkout is not on a branch")?;
+    if base == branch {
+        return Err(format!("The main checkout is on {branch} itself"));
+    }
+    if !only_squad_files(&git(&main, &["status", "--porcelain", "-uall"])?) {
+        return Err(format!(
+            "{} has uncommitted changes on {base}",
+            main.display()
+        ));
+    }
+    if let Err(e) = git(&main, &["merge", "--no-edit", &branch]) {
+        // Undo a half-done merge; harmless when git stopped before starting.
+        let _ = git(&main, &["merge", "--abort"]);
+        return Err(format!(
+            "Merging {branch} into {base} failed ({e}); nothing changed"
+        ));
+    }
+    Ok(Merged { branch, base, main })
+}
+
+/// Delete `branch` in the repository at `main` once it is merged (`-d`
+/// refuses an unmerged one).
+pub fn delete_merged_branch(main: &Path, branch: &str) -> Result<(), String> {
+    git(main, &["branch", "-d", branch]).map(|_| ())
+}
+
+/// Merge back, then remove the worktree and the merged branch: the whole
+/// `J` action, run on a worker. `Ok((note, removed))`.
+pub fn merge_back_and_remove(path: &Path, name: &str) -> Result<(String, bool), String> {
+    let m = merge_back(path)?;
+    let done = format!("Merged {} into {}", m.branch, m.base);
+    match remove(path, name) {
+        Ok(_) => {
+            let note = match delete_merged_branch(&m.main, &m.branch) {
+                Ok(()) => format!("{done}; removed {name}, its worktree and branch"),
+                Err(e) => format!("{done}; removed {name} and its worktree (branch stays: {e})"),
+            };
+            Ok((note, true))
+        }
+        Err(e) => Ok((format!("{done}; {name} and its worktree stay ({e})"), false)),
     }
 }

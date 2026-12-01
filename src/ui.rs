@@ -121,15 +121,15 @@ pub fn help_lines() -> Vec<&'static str> {
         "/, F, G     filter (text, is:waiting…) / find here / find all",
         "a,E..L,O,V  add/env/skills/tools/refs/lessons/models/srv",
         "m, w       message session / quick reply to waiting (?)",
-        "b          brief the agent on .squad/ (ledger = true)",
         "h, g       history (SITREPs, / filters) / git status & diff",
-        "M          memory: biggest processes, kill one (x)",
+        "b, M       brief the agent (.squad/) / memory monitor",
         "o          order: message every agent under a commander",
-        "u, W       set commander / new agent in a git worktree",
+        "u, W, J    commander / worktree agent / merge it back",
         "e, f, [/z  edit project; pin (*); collapse sidebar / zoom",
-        "s, r       stop / restart session (asks to confirm)",
-        "d/Del      remove project (asks to confirm)",
+        "s, r, d/Del  stop / restart session / remove (confirm)",
         "S, U       start all stopped / install a found update",
+        "t, \\       attention sort / split view (tile sessions)",
+        ":          command palette: run any action by name",
         "PgUp/PgDn  scroll history (Shift+ inside a terminal)",
         "Ctrl+Q     terminal back to manager (or middle-click)",
         #[cfg(target_os = "macos")]
@@ -211,6 +211,7 @@ pub fn mode_hint_parts(m: Mode) -> &'static [(&'static str, &'static str)] {
             ("r", "restart"),
             ("d/Del", "remove"),
             ("S", "start all"),
+            (":", "commands"),
             ("q", "quit"),
             ("?", "help"),
         ],
@@ -256,6 +257,7 @@ pub fn priority_hint_parts(m: Mode) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
             ("s", "stop"),
             ("?", "help"),
+            (":", "commands"),
             ("j/k", "select"),
             ("m", "message"),
             ("a", "add"),
@@ -429,6 +431,22 @@ pub fn confirm_restart_lines(name: &str) -> Vec<Line<'static>> {
         Line::from("The running session and its output are discarded."),
         Line::from(""),
         Line::from(hint_spans(&[("y", "restarts"), ("n / Esc", "cancels")])),
+    ]
+}
+/// Merge-back confirm body (`J` on a worktree agent).
+pub fn confirm_merge_lines(name: &str, branch: &str) -> Vec<Line<'static>> {
+    vec![
+        Line::from(Span::styled(
+            format!("Merge {branch} back and remove '{name}'?"),
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        )),
+        Line::from("Stops the session, merges the branch into the main"),
+        Line::from("checkout's branch, then removes the worktree and branch."),
+        Line::from("A conflict aborts the merge and changes nothing."),
+        Line::from(""),
+        Line::from(hint_spans(&[("y", "merges"), ("n / Esc", "cancels")])),
     ]
 }
 /// Quit-confirm modal body: same key-hint styling as the stop modal.
@@ -917,9 +935,9 @@ Usage:
 Manager keys:
   j/k, arrows  select · Enter  open · 1-9  jump · Home/End  first/last
   /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
-  m  message · w  quick reply (?) · u  commander · W  worktree · b  brief (ledger) · o  order (all under a commander)
+  m  message · w  quick reply (?) · u  commander · W  worktree · J  merge back · b  brief (ledger) · o  order (all under a commander)
   h  history · g  git diff · M  memory monitor · s  stop · r  restart · d/Del  remove · S  start all · U  update
-  PgUp/PgDn  scroll · q  quit · ?  help
+  t  attention sort · \\  split view · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help
 
 Terminal keys:
   Ctrl+Q  back to manager (or middle-click) · {}  switch project

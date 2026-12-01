@@ -670,6 +670,14 @@ impl App {
                 lines
             }));
         }
+        if let Some(pi) = self.confirm_merge {
+            let branch = self.branch_of(pi).unwrap_or("its branch").to_string();
+            v.push((
+                "Merge back",
+                Color::Magenta,
+                confirm_merge_lines(&name_of(pi), &sanitize_chrome_line(&branch)),
+            ));
+        }
         if let Some(pi) = self.confirm_restart {
             v.push((
                 "Restart session",

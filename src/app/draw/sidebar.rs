@@ -144,7 +144,12 @@ impl App {
                     .unwrap_or(std::borrow::Cow::Borrowed(self.idle_word(pi)));
                 let status: &str = &status_text;
                 let fg = sess.and_then(|s| s.fg_name.as_deref());
-                let tree = self.rank_prefixes.get(pi).map(String::as_str).unwrap_or("");
+                // The attention order is flat: tree lines would point wrong.
+                let tree = if self.attention_sort {
+                    ""
+                } else {
+                    self.rank_prefixes.get(pi).map(String::as_str).unwrap_or("")
+                };
                 let pin = if p.pinned { "*" } else { "" };
                 let retry = if p.kind == Kind::Service && p.restart_on_crash {
                     "~"
@@ -158,6 +163,10 @@ impl App {
                     sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
                 let shown_name: &str = &shown;
                 let mut detail = String::new();
+                if let Some(b) = self.branch_of(pi) {
+                    detail.push_str(" ⎇");
+                    detail.push_str(b);
+                }
                 if is_running {
                     if let Some(s) = sess {
                         if let Some(started) = s.started {
@@ -488,6 +497,14 @@ impl App {
                     format!(" /{q} "),
                     Style::default()
                         .fg(Color::Magenta)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                ));
+            }
+            if self.attention_sort && panel.width >= 24 {
+                right_spans.push(Span::styled(
+                    " ⇅! ",
+                    Style::default()
+                        .fg(Color::Yellow)
                         .add_modifier(ratatui::style::Modifier::BOLD),
                 ));
             }

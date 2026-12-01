@@ -341,7 +341,7 @@ fn sidebar_width_scales() {
 fn hint_text_matches_legacy_strings() {
     assert_eq!(
             mode_hints(Mode::Manager),
-            "Enter open | j/k select | / filter | a add | m message | s stop | r restart | d/Del remove | S start all | q quit | ? help"
+            "Enter open | j/k select | / filter | a add | m message | s stop | r restart | d/Del remove | S start all | : commands | q quit | ? help"
         );
     assert_eq!(
         mode_hints(Mode::Focus),

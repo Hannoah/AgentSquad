@@ -2017,3 +2017,41 @@ fn collapsed_lessons_tooltip_and_remote_host_badge() {
         "unexpected References (R) tooltip: {collapsed}"
     );
 }
+
+#[test]
+fn palette_runs_actions_and_toggles_views() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.on_key(key(KeyCode::Char(':')), 24, 80);
+    assert!(app.palette.is_some() && app.has_overlay());
+    for c in "split".chars() {
+        app.on_key(key(KeyCode::Char(c)), 24, 80);
+    }
+    app.on_key(key(KeyCode::Enter), 24, 80);
+    assert!(app.palette.is_none());
+    assert!(app.split, "the palette replays the split key");
+    // Nothing runs: no tiles, one pane.
+    assert!(app.split_tiles().is_empty());
+    app.on_key(key(KeyCode::Char('\\')), 24, 80);
+    assert!(!app.split);
+    // Esc closes without running anything.
+    app.on_key(key(KeyCode::Char(':')), 24, 80);
+    app.on_key(key(KeyCode::Char('t')), 24, 80);
+    app.on_key(key(KeyCode::Esc), 24, 80);
+    assert!(app.palette.is_none() && !app.attention_sort);
+    app.on_key(key(KeyCode::Char('t')), 24, 80);
+    assert!(app.attention_sort);
+    // Merge back is only for worktree agents.
+    app.on_key(key(KeyCode::Char('J')), 24, 80);
+    assert!(app.confirm_merge.is_none());
+    assert!(app.message.0.contains("worktree"), "{}", app.message.0);
+    app.cfg.projects[0].worktree = true;
+    app.on_key(key(KeyCode::Char('J')), 24, 80);
+    assert_eq!(app.confirm_merge, Some(0));
+    app.on_key(key(KeyCode::Esc), 24, 80);
+    assert!(app.confirm_merge.is_none());
+}

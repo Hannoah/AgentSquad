@@ -37,6 +37,7 @@ mod tools;
 mod ui;
 mod updater;
 mod usage;
+mod views;
 mod worktree;
 
 #[cfg(windows)]

@@ -120,3 +120,99 @@ fn worktree_agent_gets_its_own_checkout_and_goes_when_clean() {
     let _ = remove(&again, "again");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn head_is_read_without_git() {
+    assert_eq!(
+        parse_head("ref: refs/heads/feat/x\n").as_deref(),
+        Some("feat/x")
+    );
+    assert_eq!(
+        parse_head("0123456789abcdef0123456789abcdef01234567\n").as_deref(),
+        Some("0123456")
+    );
+    assert_eq!(parse_head("garbage"), None);
+    let base = super::scratch_dir("head");
+    let repo = base.join("r");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    git(&repo, &["init", "-q", "-b", "trunk"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    // From a subfolder too, and inside a linked worktree (`.git` is a file).
+    assert_eq!(head_branch(&repo.join("sub")).as_deref(), Some("trunk"));
+    let work = create(&repo, "side").unwrap();
+    assert_eq!(head_branch(&work).as_deref(), Some("side"));
+    assert_eq!(head_branch(&base.join("nowhere")), None);
+    let _ = remove(&work, "side");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A repository with one commit on `trunk` and a worktree on `feat`.
+fn repo_with_worktree(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let base = super::scratch_dir(tag);
+    let repo = base.join("r");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "trunk"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "init"]);
+    let work = create(&repo, "feat").unwrap();
+    (base, repo, work)
+}
+
+#[test]
+fn merge_back_merges_then_removes_worktree_and_branch() {
+    let (base, repo, work) = repo_with_worktree("merge");
+    std::fs::write(work.join("b.txt"), "from feat\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "feat work"]);
+    // Uncommitted work blocks it, and nothing changes.
+    std::fs::write(work.join("c.txt"), "draft").unwrap();
+    assert!(merge_back_and_remove(&work, "r-feat").is_err());
+    assert!(!repo.join("b.txt").exists() && work.exists());
+    std::fs::remove_file(work.join("c.txt")).unwrap();
+    // squad's own files do not block it.
+    crate::ledger::ensure(&work).unwrap();
+    let (note, removed) = merge_back_and_remove(&work, "r-feat").unwrap();
+    assert!(removed, "{note}");
+    assert!(note.contains("Merged feat into trunk"), "{note}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("b.txt")).unwrap(),
+        "from feat\n"
+    );
+    assert!(!work.exists());
+    let branches = Command::new("git")
+        .args(["branch", "--list", "feat"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(branches.stdout.is_empty(), "merged branch deleted");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_conflicting_merge_back_changes_nothing() {
+    let (base, repo, work) = repo_with_worktree("conflict");
+    std::fs::write(work.join("a.txt"), "feat side\n").unwrap();
+    git(&work, &["commit", "-qam", "feat edit"]);
+    std::fs::write(repo.join("a.txt"), "trunk side\n").unwrap();
+    git(&repo, &["commit", "-qam", "trunk edit"]);
+    let err = merge_back(&work).unwrap_err();
+    assert!(err.contains("nothing changed"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "trunk side\n"
+    );
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(status.stdout.is_empty(), "merge aborted cleanly");
+    assert!(work.exists());
+    let _ = remove(&work, "x");
+    let _ = std::fs::remove_dir_all(&base);
+}

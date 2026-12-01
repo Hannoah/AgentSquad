@@ -72,6 +72,7 @@ impl App {
         self.draw_gsearch(f);
         self.draw_quick_reply(f);
         self.draw_confirms(f);
+        self.draw_palette(f);
         self.draw_context_menu(f);
         if self.mode == Mode::Add {
             self.draw_add(f);

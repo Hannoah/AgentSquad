@@ -31,6 +31,10 @@ impl App {
             self.key_quick_reply(k);
             return;
         }
+        if self.palette.is_some() {
+            self.key_palette(k, rows, cols);
+            return;
+        }
         match self.mode {
             Mode::Focus => self.key_focus(k, rows),
             Mode::Send => self.key_send(k, rows, cols),
@@ -69,6 +73,8 @@ impl App {
             self.key_confirm_restart(k, rows, cols);
         } else if self.confirm_remove.is_some() {
             self.key_confirm_remove(k);
+        } else if self.confirm_merge.is_some() {
+            self.key_confirm_merge(k);
         } else {
             self.key_manager(k, rows, cols);
         }
@@ -681,6 +687,13 @@ impl App {
             // A new agent on its own branch, in a git worktree of this project.
             KeyCode::Char('W') if !self.order.is_empty() => {
                 self.begin_worktree(self.order[self.selected]);
+            }
+            KeyCode::Char('t') => self.toggle_attention_sort(),
+            KeyCode::Char(':') => self.open_palette(),
+            KeyCode::Char('\\') => self.toggle_split(),
+            // Join a worktree agent's branch back into the main checkout.
+            KeyCode::Char('J') if !self.order.is_empty() => {
+                self.begin_merge_back(self.order[self.selected]);
             }
             // Orders: one line to every agent under the selected commander.
             KeyCode::Char('o') if !self.order.is_empty() => {

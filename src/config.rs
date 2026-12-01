@@ -994,6 +994,31 @@ pub fn filter_text_match(p: &Project, text: &str) -> bool {
         || p.command.join(" ").to_ascii_lowercase().contains(&q)
 }
 
+/// Where a project sorts in the attention order (`t`): waiting for you,
+/// then failed, then finished and unseen, then running, then the rest.
+/// Working and idle share a rank, so rows move only when something wants you.
+pub fn attention_rank(f: &FilterLive) -> u8 {
+    if f.waiting {
+        0
+    } else if f.failed {
+        1
+    } else if f.done_unseen {
+        2
+    } else if f.running {
+        3
+    } else {
+        4
+    }
+}
+
+/// `order` stably re-sorted by [`attention_rank`] (`live` is indexed by
+/// project), so equal ranks keep their usual places.
+pub fn attention_order(order: &[usize], live: &[FilterLive]) -> Vec<usize> {
+    let mut v = order.to_vec();
+    v.sort_by_key(|&pi| live.get(pi).map_or(4, attention_rank));
+    v
+}
+
 /// Live session facts for one project, for the status half of the filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FilterLive {
