@@ -648,6 +648,10 @@ pub struct Session {
     hook_phase: Option<(AgentPhase, Instant)>,
     /// The Claude Code transcript this session writes, as its hooks reported it.
     pub(crate) transcript: Option<std::path::PathBuf>,
+    /// The latest status line snapshot (context, cost, plan limits) and the
+    /// time it was written.
+    pub claude_usage: Option<(crate::usage::AgentUsage, std::time::SystemTime)>,
+    usage_seen: Option<std::time::SystemTime>,
     /// Trailing non-empty lines from the last captured history snapshot (dedup anchor).
     history_anchor: Vec<String>,
     /// Partial line typed by the user into the PTY before pressing Enter.
@@ -799,6 +803,8 @@ impl Session {
             hook_checked: Instant::now(),
             hook_phase: None,
             transcript: None,
+            claude_usage: None,
+            usage_seen: None,
             history_anchor: Vec::new(),
             input_line_buf: String::new(),
             task_prompts: Vec::new(),
@@ -966,6 +972,7 @@ impl Session {
         if self.hook_file.is_some() && self.hook_checked.elapsed() >= FLAGS_EVERY {
             self.hook_checked = Instant::now();
             changed |= self.read_hook_state();
+            changed |= self.read_usage();
         }
         if self.status.is_running() {
             match self.child.try_wait() {
@@ -982,6 +989,29 @@ impl Session {
                 _ => {}
             }
         }
+        changed
+    }
+    /// Pick up a status line snapshot written since the last look (see
+    /// `usage::status_line_hook`). True when a new one was read.
+    pub(crate) fn read_usage(&mut self) -> bool {
+        let Some(file) = self.hook_file.as_deref().map(crate::usage::snapshot_path) else {
+            return false;
+        };
+        let Ok(mtime) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
+            return false;
+        };
+        if self.usage_seen == Some(mtime) {
+            return false;
+        }
+        let Some(u) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| crate::usage::parse(&t))
+        else {
+            return false;
+        };
+        self.usage_seen = Some(mtime);
+        let changed = self.claude_usage.as_ref().map(|(old, _)| old) != Some(&u);
+        self.claude_usage = Some((u, mtime));
         changed
     }
     /// Pick up a state the hooks wrote since the last look. True when one was.
@@ -1457,6 +1487,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         if let Some(f) = &self.hook_file {
             let _ = std::fs::remove_file(f);
+            let _ = std::fs::remove_file(crate::usage::snapshot_path(f));
         }
         if self.status.is_running() {
             self.log_event("stop");

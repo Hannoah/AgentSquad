@@ -410,6 +410,7 @@ pub fn sitrep_reason(lessons: Option<&Path>) -> String {
 /// under bash.
 fn hook_settings(exe: &Path) -> String {
     let exe = exe.display().to_string();
+    let exe_raw = exe.clone();
     let (shell, exe) = if cfg!(windows) {
         (
             "powershell",
@@ -425,12 +426,40 @@ fn hook_settings(exe: &Path) -> String {
         format!(r#"[{{"hooks":[{{"type":"command","shell":"{shell}","command":"{command}"}}]}}]"#)
     };
     format!(
-        r#"{{"hooks":{{"SessionStart":{},"Stop":{},"Notification":{},"PermissionRequest":{}}}}}"#,
+        r#"{{"hooks":{{"SessionStart":{},"Stop":{},"Notification":{},"PermissionRequest":{}}},"statusLine":{}}}"#,
         hook("start"),
         hook("stop"),
         hook("notify"),
         hook("permission"),
+        status_line_setting(&exe_raw),
     )
+}
+
+/// The `statusLine` setting that runs `squad hook statusline` (see
+/// `usage::status_line_hook`). Unlike hooks it takes no `shell`, so the
+/// command must parse in whichever shell Claude Code picks: a bare
+/// forward-slash path works in bash, cmd and PowerShell alike; one with
+/// spaces is double-quoted (bash and cmd; Claude Code prefers Git Bash on
+/// Windows).
+pub(crate) fn status_line_setting(exe: &str) -> String {
+    let path = if cfg!(windows) {
+        exe.replace('\\', "/")
+    } else {
+        exe.to_string()
+    };
+    let quoted = if cfg!(windows) {
+        if path.contains(' ') {
+            format!("\"{path}\"")
+        } else {
+            path
+        }
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    };
+    let command = format!("{quoted} hook statusline")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!(r#"{{"type":"command","command":"{command}","padding":0}}"#)
 }
 
 /// Environment variable naming the file a session's hooks report its state
@@ -526,6 +555,19 @@ pub fn install_claude_settings(project: &Path) -> Option<PathBuf> {
     }
     if !root.set("hooks", hooks) {
         return None;
+    }
+    // The status line feeds the context, cost and plan limits squad shows.
+    // A status line the person set here is theirs: leave it (squad then
+    // shows none of those for this project). One set in the project's shared
+    // or the user's settings still shows: squad's runs it and passes its
+    // output through.
+    let mine = root
+        .get("statusLine")
+        .is_none_or(crate::usage::is_squad_status_line);
+    if mine {
+        if let Some(sl) = ours.get("statusLine") {
+            root.set("statusLine", sl.clone());
+        }
     }
     let new = root.to_pretty();
     if new != old && crate::config::atomic_write_bytes(&file, new.as_bytes(), false).is_err() {

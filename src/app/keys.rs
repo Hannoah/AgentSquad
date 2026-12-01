@@ -157,6 +157,10 @@ impl App {
                     if let Some(&pi) = self.order.get(self.selected) {
                         self.message = self.set_superior(pi, line.trim());
                     }
+                } else if self.send_to == SendTo::Worktree {
+                    if let Some(&pi) = self.order.get(self.selected) {
+                        self.message = self.start_worktree(pi, &line);
+                    }
                 } else if line.is_empty() {
                     self.message = ("Empty. Nothing sent.".to_string(), Notice::Info);
                 } else if let (SendTo::All, Some(&pi)) =
@@ -673,6 +677,10 @@ impl App {
             // Change whom the selected agent reports to (empty clears it).
             KeyCode::Char('u') if !self.order.is_empty() => {
                 self.begin_set_superior(self.order[self.selected]);
+            }
+            // A new agent on its own branch, in a git worktree of this project.
+            KeyCode::Char('W') if !self.order.is_empty() => {
+                self.begin_worktree(self.order[self.selected]);
             }
             // Orders: one line to every agent under the selected commander.
             KeyCode::Char('o') if !self.order.is_empty() => {

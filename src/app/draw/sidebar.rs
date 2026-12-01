@@ -172,6 +172,15 @@ impl App {
                             } else if s.phase() == AgentPhase::Done && !s.acked {
                                 detail.push_str(" · new");
                             }
+                            // Context left, so a nearly full agent shows before it compacts.
+                            if let Some(note) = s
+                                .claude_usage
+                                .as_ref()
+                                .and_then(|(u, _)| crate::usage::sidebar_note(u))
+                            {
+                                detail.push_str(" · ");
+                                detail.push_str(&note);
+                            }
                         }
                         if let Some(u) = s.usage {
                             detail.push_str(" · ");

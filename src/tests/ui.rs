@@ -153,6 +153,7 @@ fn pane_title_name_prefers_service_command() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     assert_eq!(pane_title_name(&agent), "my-agent");
 
@@ -166,6 +167,7 @@ fn pane_title_name_prefers_service_command() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     assert_eq!(pane_title_name(&service), "npm run dev");
 }
@@ -256,6 +258,7 @@ fn list_table_aligns_columns() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     // Registration order is service-first; output is agents-first.
     let projects = vec![
@@ -574,6 +577,7 @@ fn agent_tag_shows_program() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     assert_eq!(
         agent_tag(&mk(vec!["claude".into(), "--dangerous".into()])),
@@ -632,6 +636,7 @@ fn group_counts_split_by_kind() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let projects = vec![
         mk("a1", Kind::Agent),
@@ -706,9 +711,9 @@ fn context_menu_offers_start_for_stopped() {
     let running = context_menu_items(true);
     let keys = |items: &[(char, &str)]| items.iter().map(|(k, _)| *k).collect::<String>();
     // Session first, then configuration, then history/organizing, remove last.
-    assert_eq!(keys(&running), "fmrseOEKTRhud");
+    assert_eq!(keys(&running), "fmrseOEKTRhuWd");
     let stopped = context_menu_items(false);
-    assert_eq!(keys(&stopped), "feOEKTRhud");
+    assert_eq!(keys(&stopped), "feOEKTRhuWd");
     assert!(stopped[0].1.contains("Start"));
     assert!(!stopped
         .iter()
@@ -719,8 +724,8 @@ fn context_menu_offers_start_for_stopped() {
     );
     // Services get the auto-restart toggle just before Remove; agents never.
     let svc_running = context_menu_items_for(true, Kind::Service, false);
-    assert_eq!(keys(&svc_running), "fmrseOEKTRhuAd");
-    assert_eq!(svc_running[12], ('A', "Enable auto-restart"));
+    assert_eq!(keys(&svc_running), "fmrseOEKTRhuWAd");
+    assert_eq!(svc_running[13], ('A', "Enable auto-restart"));
     let svc_on = context_menu_items_for(false, Kind::Service, true);
     assert!(svc_on.contains(&('A', "Disable auto-restart")));
     assert_eq!(
@@ -934,6 +939,7 @@ fn list_table_aligns_hangul_names() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let rows = list_table(&[mk("한글"), mk("abcdef")], false);
     let kind_col = |r: &str| width(&r[..r.find("agent").unwrap()]);

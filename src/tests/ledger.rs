@@ -87,6 +87,7 @@ fn ledger_session_records_start_and_exit() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     let (msg, _) = s.ledger_note.take().expect("creation is announced once");
@@ -140,6 +141,7 @@ fn joining_a_commander_files_a_report_in_with_the_head_count() {
         reports_to: under.map(Into::into),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let reports = || std::fs::read_to_string(dir.join(".squad/REPORTS.md")).unwrap_or_default();
     // Two agents join "lead": each report-in carries the new head count.
@@ -193,6 +195,7 @@ fn report_in_opens_the_ledger_when_there_is_none() {
         reports_to: under.map(Into::into),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     assert!(!dir.join(".squad").exists());
     crate::ledger::report_transfer(&[mk("lead", None), mk("a", Some("lead"))], "a", None);
@@ -348,9 +351,25 @@ fn claude_hooks_merge_into_local_settings_without_clobbering() {
     let shell = if cfg!(windows) { "powershell" } else { "bash" };
     assert!(text.contains(&format!(r#""shell": "{shell}""#)), "{text}");
     assert!(!text.contains(r"\U"), "forward slashes only: {text}");
+    // The status line feeds context, cost and plan limits to squad.
+    let sl = v.get("statusLine").expect("statusLine installed");
+    assert!(crate::usage::is_squad_status_line(sl), "{text}");
     // Running again changes nothing and never doubles an entry.
     ledger::install_claude_settings(&dir).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // A status line the person set in this file is theirs: kept.
+    std::fs::write(
+        &file,
+        r#"{"statusLine":{"type":"command","command":"my-status"}}"#,
+    )
+    .unwrap();
+    ledger::install_claude_settings(&dir).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("my-status") && !text.contains("hook statusline"),
+        "{text}"
+    );
+    assert!(text.contains("hook stop"), "hooks still merge: {text}");
     // A file that is not JSON is the person's: left alone.
     std::fs::write(&file, "not json").unwrap();
     assert!(ledger::install_claude_settings(&dir).is_none());
@@ -508,6 +527,7 @@ fn hookless_agents_get_the_sitrep_reminder_typed_once() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     // Every ledger agent gets a state file and local Claude settings: a

@@ -16,6 +16,10 @@ impl App {
         let sel_status: &str = &sel_status_text;
         let sel_fg = sel_session.and_then(|s| s.fg_name.as_deref());
         let usage_note = sel_session.and_then(|s| s.usage).map(pane_usage_note);
+        // Context left and session cost from Claude Code's status line.
+        let claude_note = sel_session
+            .and_then(|s| s.claude_usage.as_ref())
+            .and_then(|(u, _)| crate::usage::pane_note(u));
         let scroll_note = sel_session.and_then(|s| {
             let n = s.parser.screen().scrollback();
             let fresh = s
@@ -76,7 +80,13 @@ impl App {
             .title(title);
         // Usage and zoom ride in the top-right title; scroll position goes in
         // the bottom-right border so standard 80-column terminals can still see it.
-        let top_right = [zoom_note.clone(), usage_note.clone()]
+        let claude_note = claude_note.filter(|_| panel.width >= 90);
+        let ctx_low = claude_note.is_some()
+            && sel_session
+                .and_then(|s| s.claude_usage.as_ref())
+                .and_then(|(u, _)| u.ctx_left_pct())
+                .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
+        let top_right = [zoom_note.clone(), claude_note, usage_note.clone()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -85,7 +95,11 @@ impl App {
             block = block.title_top(
                 Line::from(Span::styled(
                     format!(" {top_right} "),
-                    Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                    if ctx_low {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default().add_modifier(ratatui::style::Modifier::DIM)
+                    },
                 ))
                 .right_aligned(),
             );

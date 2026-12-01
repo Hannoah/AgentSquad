@@ -14,6 +14,8 @@
 - [ ] 훅 기반 상태 판정(v0.15.37, v0.15.39 보완)을 실제 Claude Code 세션에서 확인: 권한 질문 때 `PermissionRequest`로 `?`와 사이드바 `prompt_hint`가 지연 없이 바로 뜨는지, 턴이 끝나면 `✔`가 바로 뜨는지. `squad hook notify/stop/permission`이 나노초 타임스탬프와 함께 상태 파일에 쓰는 것과 판정 로직은 단위 테스트로 검증했다. 확인할 것: Claude Code가 훅에 squad가 준 환경변수(`AGENTSQUAD_STATE`)를 넘기는지, 실제 응답 지연 여부.
 - [ ] 대화 기록(v0.15.40, v0.15.41)을 실제 Claude Code 세션에서 확인: 작업이 끝나면 `.squad/log/<YYYYMMDD>-auto.md`에 그 대화가 중복 없이 붙는지. 트랜스크립트 경로는 훅 stdin의 `transcript_path`를 상태 파일 둘째 줄로 받는다(위 훅 항목과 한 세션에서 같이 확인됨). 첫 훅 보고 전에는 화면 캡처로 기록한다.
 - [ ] 셸 세션에서 화면에 안 보이는 입력(`sudo`, `git` 자격 증명)이 로그 `### User`에 남지 않는지 확인(v0.15.41, 단위 테스트로만 검증).
+- [ ] 사용량 표시(컨텍스트 남은 양, 비용, 5시간·7일 플랜 한도)를 실제 Claude Code 세션에서 확인: `.claude/settings.local.json`의 `statusLine`(`squad hook statusline`)이 실행되는지, Windows에서 Claude Code가 고르는 셸(Git Bash/PowerShell)에서 명령이 그대로 해석되는지(경로에 공백이 있으면 큰따옴표로 감쌈), Pro/Max 계정에서 `rate_limits`가 들어오는지. 파싱·표시·체이닝은 단위 테스트와 tmux에서 가짜 스냅샷으로 확인했다.
+- [ ] 워크트리 에이전트(`W`)를 Windows에서 확인: git이 `C:/...` 경로를 돌려줄 때 폴더 계산과 삭제가 맞는지. Linux에서 단위 테스트와 tmux로 생성·등록·삭제(보관 포함)를 확인했다.
 - [ ] 옛 태그 릴리스를 다시 돌릴 때 publish 로그에 `latest=false`가 찍히고 Latest가 유지되는지 확인(v0.15.43). 새 태그의 `latest=true`는 v0.15.43 CI에서 확인했다.
 
 ## 기능

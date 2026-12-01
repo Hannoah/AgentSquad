@@ -57,13 +57,24 @@ pub fn run(args: Vec<String>) -> Result<()> {
     // Claude Code's hooks (see ledger::hook_settings); need no config either.
     if args.first().map(String::as_str) == Some("hook") {
         let sub = args.get(1).map(String::as_str);
-        if !matches!(sub, Some("start" | "stop" | "notify" | "permission")) {
+        if !matches!(
+            sub,
+            Some("start" | "stop" | "notify" | "permission" | "statusline")
+        ) {
             bail!(
-                "Usage: squad hook start|stop|notify|permission (run by Claude Code, not by hand)"
+                "Usage: squad hook start|stop|notify|permission|statusline (run by Claude Code, not by hand)"
             );
         }
         let mut input = String::new();
         let _ = io::stdin().read_to_string(&mut input);
+        if sub == Some("statusline") {
+            let cwd = env::current_dir().unwrap_or_default();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            print!("{}", crate::usage::status_line_hook(&input, &cwd, now));
+            return Ok(());
+        }
         if sub == Some("start") {
             // Tells squad this session's hooks are live (and the transcript).
             ledger::write_state(ledger::STATE_START, &input);
@@ -320,6 +331,35 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 Some(c) => println!("Registered {} ({}) under {c}", p.name, kind.as_str()),
                 None => println!("Registered {} ({})", p.name, kind.as_str()),
             }
+            Ok(())
+        }
+        // A new agent on its own branch, in a git worktree beside the repo.
+        Some("worktree") => {
+            const USAGE: &str = "Usage: squad worktree <project> <branch> (new or existing branch)";
+            let (Some(name), Some(branch)) = (args.get(1), args.get(2)) else {
+                bail!(USAGE);
+            };
+            let src = c
+                .projects
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+                .with_context(|| format!("No project named '{name}'"))?;
+            if crate::config::remote(&src.path).is_some() {
+                bail!("Worktrees are made for local projects only");
+            }
+            let work = crate::worktree::create(&src.path, branch).map_err(anyhow::Error::msg)?;
+            crate::worktree::copy_env(&src.path, &work);
+            let p = crate::worktree::project_for(src, branch.trim(), work, &c.projects);
+            persist_add(&p)?;
+            ledger::ensure_agent(&p);
+            ledger::report_transfer(&load()?.projects, &p.name, None);
+            ledger::write_rosters(&load()?.projects);
+            println!(
+                "Registered {} on branch {} at {}",
+                p.name,
+                branch.trim(),
+                p.path.display()
+            );
             Ok(())
         }
         Some("under") => {

@@ -22,6 +22,122 @@ impl App {
         self.send_to = SendTo::Under;
     }
 
+    /// Open the one-line prompt for the branch of a new worktree agent made
+    /// from project `pi` (`W` and the menu).
+    pub(super) fn begin_worktree(&mut self, pi: usize) {
+        let p = &self.cfg.projects[pi];
+        if remote(&p.path).is_some() {
+            self.message = (
+                "Worktrees are made for local projects only".to_string(),
+                Notice::Info,
+            );
+            return;
+        }
+        if let Err(e) = crate::worktree::repo_root(&p.path) {
+            self.message = (e, Notice::Info);
+            return;
+        }
+        self.send_buf.clear();
+        self.mode = Mode::Send;
+        self.send_to = SendTo::Worktree;
+    }
+
+    /// Make the worktree for `branch` on a worker; `finish_worktree` registers
+    /// the new agent once git is done.
+    pub(super) fn start_worktree(&mut self, pi: usize, branch: &str) -> (String, Notice) {
+        let branch = match crate::worktree::check_branch(branch) {
+            Ok(b) => b,
+            Err(e) => return (e, Notice::Error),
+        };
+        let p = &self.cfg.projects[pi];
+        let (source, path, tx) = (p.name.clone(), p.path.clone(), self.wt_tx.clone());
+        let b = branch.clone();
+        std::thread::spawn(move || {
+            let result = crate::worktree::create(&path, &b)
+                .inspect(|work| crate::worktree::copy_env(&path, work));
+            let _ = tx.send(crate::worktree::Done::Created {
+                source,
+                branch: b,
+                result,
+            });
+        });
+        (
+            format!("Creating worktree for branch {branch}..."),
+            Notice::Info,
+        )
+    }
+
+    /// A worker finished: register the new worktree agent, or say why not.
+    pub(crate) fn finish_worktree(&mut self, done: crate::worktree::Done) {
+        let (source, branch, work) = match done {
+            crate::worktree::Done::Removed { name, result } => {
+                self.message = match result {
+                    Ok(dir) => (
+                        format!("Removed {name} and its worktree {}", dir.display()),
+                        Notice::Warn,
+                    ),
+                    Err(e) => (
+                        format!("Removed {name}; its worktree stays ({e})"),
+                        Notice::Warn,
+                    ),
+                };
+                return;
+            }
+            crate::worktree::Done::Created {
+                source,
+                branch,
+                result,
+            } => match result {
+                Ok(work) => (source, branch, work),
+                Err(e) => {
+                    self.message = (format!("Worktree failed: {e}"), Notice::Error);
+                    return;
+                }
+            },
+        };
+        let Some(src) = self
+            .cfg
+            .projects
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&source))
+            .cloned()
+        else {
+            self.message = (
+                format!("Worktree made at {}, but {source} is gone", work.display()),
+                Notice::Warn,
+            );
+            return;
+        };
+        let p = crate::worktree::project_for(&src, &branch, work, &self.cfg.projects);
+        let name = p.name.clone();
+        if let Err(e) = persist_add(&p) {
+            self.message = (
+                format!(
+                    "Worktree made at {}, but saving failed: {e:#}",
+                    p.path.display()
+                ),
+                Notice::Error,
+            );
+            return;
+        }
+        ledger::ensure_agent(&p);
+        self.cfg.projects.push(p);
+        self.sessions.push(None);
+        let last = self.cfg.projects.len() - 1;
+        enable_chain_ledger(&mut self.cfg.projects, last);
+        ledger::report_transfer(&self.cfg.projects, &name, None);
+        ledger::write_rosters(&self.cfg.projects);
+        // The new agent must be visible, so drop any filter and select it.
+        self.filter_buf.clear();
+        self.refresh_prefixes();
+        self.refresh_filter();
+        self.selected = self.order.iter().position(|&x| x == last).unwrap_or(0);
+        self.message = (
+            format!("Registered {name} on branch {branch}: Enter starts it"),
+            Notice::Info,
+        );
+    }
+
     /// Point agent `pi` at a new commander (empty clears it), saving to the
     /// config file first so a failed save changes nothing.
     pub(super) fn set_superior(&mut self, pi: usize, under: &str) -> (String, Notice) {
@@ -771,7 +887,24 @@ impl App {
                     match persist_remove(&name) {
                         Ok(()) => {
                             self.stop_slot(pi, "project removed");
-                            remove_project(&mut self.cfg.projects, &mut self.sessions, pi);
+                            let gone =
+                                remove_project(&mut self.cfg.projects, &mut self.sessions, pi);
+                            // A worktree squad made goes too, unless it holds
+                            // changes (git refuses) or another project uses it.
+                            if let Some(path) =
+                                gone.filter(|p| p.worktree).map(|p| p.path).filter(|path| {
+                                    !self.cfg.projects.iter().any(|q| same_path(&q.path, path))
+                                })
+                            {
+                                let (tx, name) = (self.wt_tx.clone(), name.clone());
+                                std::thread::spawn(move || {
+                                    // The session's processes may still hold files a moment.
+                                    std::thread::sleep(Duration::from_millis(500));
+                                    let result = crate::worktree::remove(&path, &name);
+                                    let _ =
+                                        tx.send(crate::worktree::Done::Removed { name, result });
+                                });
+                            }
                             self.refresh_prefixes();
                             // Keep an active filter across the removal.
                             self.refresh_filter();
@@ -850,6 +983,7 @@ impl App {
             'R' => self.open_ref_modal(target),
             'h' => self.open_history(),
             'u' => self.begin_set_superior(pi),
+            'W' => self.begin_worktree(pi),
             'A' if self.cfg.projects[pi].kind == Kind::Service => self.toggle_restart_on_crash(pi),
             'd' => self.confirm_remove = Some(pi),
             _ => {}

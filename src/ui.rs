@@ -125,7 +125,7 @@ pub fn help_lines() -> Vec<&'static str> {
         "h, g       history (SITREPs, / filters) / git status & diff",
         "M          memory: biggest processes, kill one (x)",
         "o          order: message every agent under a commander",
-        "u          set whom the selected agent reports to",
+        "u, W       set commander / new agent in a git worktree",
         "e, f, [/z  edit project; pin (*); collapse sidebar / zoom",
         "s, r       stop / restart session (asks to confirm)",
         "d/Del      remove project (asks to confirm)",
@@ -531,6 +531,7 @@ fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
         ('R', "References…"),
         ('h', "History"),
         ('u', "Set superior…"),
+        ('W', "New worktree agent…"),
     ]);
     items
 }
@@ -907,6 +908,7 @@ Usage:
   squad list                                         List registered projects
   squad remove <name>                                Unregister (does not delete files)
   squad under <name> [<commander>]                   Set whom an agent reports to (none clears it)
+  squad worktree <name> <branch>                     New agent on <branch> in a git worktree beside the repo
   squad start <name>                                 Open manager and start project
   squad update [--check]                             Install the newest release (--check only looks)
   squad completion <powershell|bash>                 Print shell completion script
@@ -915,7 +917,7 @@ Usage:
 Manager keys:
   j/k, arrows  select · Enter  open · 1-9  jump · Home/End  first/last
   /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
-  m  message · w  quick reply (?) · u  commander · b  brief (ledger) · o  order (all under a commander)
+  m  message · w  quick reply (?) · u  commander · W  worktree · b  brief (ledger) · o  order (all under a commander)
   h  history · g  git diff · M  memory monitor · s  stop · r  restart · d/Del  remove · S  start all · U  update
   PgUp/PgDn  scroll · q  quit · ?  help
 

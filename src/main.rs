@@ -19,6 +19,8 @@ pub mod sys;
 pub mod tools;
 pub mod ui;
 pub mod updater;
+pub mod usage;
+pub mod worktree;
 
 #[cfg(test)]
 mod tests;

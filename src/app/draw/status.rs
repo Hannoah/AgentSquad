@@ -58,6 +58,34 @@ impl App {
         } else {
             sys_text.chars().count() as u16 + 3
         };
+        // The Claude plan's limits, so nobody has to ask Claude Code for /usage.
+        let now_secs = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let (five, seven) = self
+            .plan_limits
+            .map(|l| l.live(now_secs))
+            .unwrap_or((None, None));
+        // Narrow bars keep the hints, unless a window is running low.
+        let plan_low = crate::usage::tightest_left(five, seven)
+            .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
+        let plan_text = if f.area().width >= 90 || (plan_low && f.area().width >= 60) {
+            crate::usage::limits_label(five, seven, now_secs).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let plan_style = match crate::usage::tightest_left(five, seven) {
+            Some(l) if l < crate::usage::CRITICAL_LEFT_PCT => Style::default()
+                .fg(Color::Red)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+            Some(l) if l < crate::usage::LOW_LEFT_PCT => Style::default().fg(Color::Yellow),
+            _ => Style::default().fg(Color::Cyan),
+        };
+        let plan_w = if plan_text.is_empty() {
+            0
+        } else {
+            plan_text.chars().count() as u16 + 3
+        };
         // A found update stays visible even while the prompt waits for the
         // keyboard (e.g. you are typing into a session): `U` opens it.
         let upd_text = self
@@ -75,6 +103,7 @@ impl App {
                     summary_width(running_n, self.cfg.projects.len(), failed_n)
                         + wait_w
                         + sys_w
+                        + plan_w
                         + upd_w,
                 ),
             ])
@@ -143,6 +172,10 @@ impl App {
                 SendTo::Under => (
                     format!("{name} reports to (empty clears): "),
                     " (Tab completes, Enter saves, Esc cancels)",
+                ),
+                SendTo::Worktree => (
+                    format!("New worktree of {name}, branch: "),
+                    " (new or existing; Enter creates, Esc cancels)",
                 ),
             };
             bar.extend(input_line(label, &self.send_buf, hint.to_string(), input_w));
@@ -231,6 +264,13 @@ impl App {
             Rect::default()
         };
         let mut right = Vec::new();
+        if !plan_text.is_empty() {
+            right.push(Span::styled(plan_text, plan_style));
+            right.push(Span::styled(
+                " · ".to_string(),
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
         if !sys_text.is_empty() {
             right.push(Span::styled(sys_text, self.sys.style()));
             right.push(Span::styled(

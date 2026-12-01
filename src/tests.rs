@@ -36,6 +36,8 @@ mod sys;
 mod tools;
 mod ui;
 mod updater;
+mod usage;
+mod worktree;
 
 #[cfg(windows)]
 fn ps_stdout(script: &str) -> String {

@@ -662,11 +662,13 @@ impl App {
             v.push(("Stop session", Color::Red, confirm_stop_lines(&name_of(pi))));
         }
         if let Some(pi) = self.confirm_remove {
-            v.push((
-                "Remove project",
-                Color::Red,
-                confirm_remove_lines(&name_of(pi)),
-            ));
+            v.push(("Remove project", Color::Red, {
+                let mut lines = confirm_remove_lines(&name_of(pi));
+                if self.cfg.projects.get(pi).is_some_and(|p| p.worktree) {
+                    lines[1] = Line::from("Its git worktree goes too if clean; the branch stays.");
+                }
+                lines
+            }));
         }
         if let Some(pi) = self.confirm_restart {
             v.push((

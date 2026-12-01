@@ -139,6 +139,8 @@ case-insensitively by `remove` and `start`.
   unless it is the default shell.
   The manager reopens on the project you had selected last time, and an
   agent that finished and sat quiet for a minute shows `idle 5m`.
+  A Claude Code agent also shows how much of its context window is left
+  (`ctx 62%`); see [Context and plan usage](#context-and-plan-usage-claude-code).
 - **Right:** the selected session's terminal output (full xterm emulation:
   colors, bold/italic/underline, cursor positioning).
 - **Bottom:** a one-line status bar with hints, which doubles as the input
@@ -146,14 +148,15 @@ case-insensitively by `remove` and `start`.
   whole-PC load (`CPU 23% · RAM 9.7G/16.0G`, yellow past 70%, red past 90%;
   hidden on terminals narrower than 70 columns) next to the running count.
   Usage is sampled every 2 seconds on a background thread, so it never
-  slows typing or redraws.
+  slows typing or redraws. With a Claude Pro/Max plan it also shows what is
+  left of the 5-hour and 7-day limits (`5h 77% · 7d 59% left`).
 
 ### Keys
 
 | Key | Action |
 |-----|--------|
 | `Enter` | Open the selected session: start it if stopped, then focus its terminal |
-| Click | Click a project to select it; click a live terminal to focus it; right-click a row (even while typing in a terminal) to open its quick actions, grouped as session (`f` focus/start, `m` send, `r` restart, `s` stop), configuration (`e` edit, `O` LLM model, `E` environment variables, `K`/`T`/`R` skills/tools/references), `h` history and `u` set superior, `A` auto-restart (services only), and `d` remove last; the keys match the manager's. The sidebar's bottom line summarizes waiting agents (`? name: question`) when their rows scroll away |
+| Click | Click a project to select it; click a live terminal to focus it; right-click a row (even while typing in a terminal) to open its quick actions, grouped as session (`f` focus/start, `m` send, `r` restart, `s` stop), configuration (`e` edit, `O` LLM model, `E` environment variables, `K`/`T`/`R` skills/tools/references), `h` history, `u` set superior and `W` new worktree agent, `A` auto-restart (services only), and `d` remove last; the keys match the manager's. The sidebar's bottom line summarizes waiting agents (`? name: question`) when their rows scroll away |
 | `j` / `k`, `↑` / `↓` | Move selection (`n` / `p` still work) |
 | `1`–`9` | Jump to a visible row (type two digits in a row past 9) |
 | `Home` / `End` | First / last project |
@@ -169,6 +172,7 @@ case-insensitively by `remove` and `start`.
 | `V` | Servers: register a remote machine once by name and ssh address (`user@host` or an ssh alias; `servers.toml`). The Add/Edit form then has a Server row above Path (`←`/`→`/`Space` steps through `local` and the servers); with a server picked, Path is the folder on that server and the project opens there over ssh |
 | `L` | Shared Lessons: browse `memory/` next to `config.toml` (the path is the popup title). One lesson per file, readable by every agent; `README.md` there holds the rules for promoting a lesson from a project's `.squad/` (must: generality, non-obviousness, verified, actionability, self-containedness, plus an always-on safety rule; should: atomicity, freshness (review dates, merging, retiring wrong lessons into `retired/`), provenance) and is never overwritten. A Claude Code agent gets the index (titles only, never bodies) when its session starts, codex and agy are told by a marked block squad keeps in their global instructions (`$CODEX_HOME/AGENTS.md`, `~/.gemini/AGENTS.md`; only when that agent is installed, nothing else in the file is touched) to run `squad lessons` at the start of a task, any agent can run `squad lessons [<word>]` to look them up, `b` (brief) points the agent at this folder, and whenever an agent finishes a task with files changed since its last SITREP it is sent back once to file one with a `Promote:` verdict (the lesson file it filed here, or none): Claude Code through its Stop hook, other agents (codex, agy, ...) by squad typing the same reminder (into a bare shell only while an agent CLI started there holds the foreground) |
 | `m` | Message: type a line and send it to the selected session (starts it if stopped) |
+| `W` | Worktree agent: type a branch name (new or existing) and squad makes a git worktree for it beside the repository (`<repo>-<branch>`, slashes become dashes), copies `.env` into it, and registers a new project there with the selected project's command and commander (`<name>-<branch>`). Parallel agents on one repository then never edit the same checkout. Removing that project (`d`) also removes the worktree, unless it has uncommitted or untracked changes; the branch always stays, and the agent's `.squad/` history is kept in the main checkout's `.squad/archive/<name>/` |
 | `w`, click `? N` | Quick Reply: answer an agent waiting for input (`?`) without leaving your current view (`Enter`/`y`/`n`/`1`-`9` or `t` to type a custom reply, `Tab` cycles waiting agents) |
 | `g` | Git status & diff: inspect the selected project's branch, modified/untracked files, and colorized diffs (`Tab` switches git projects, `r` refreshes) |
 | `h` | History: read the selected project's work history, squad's own task entries and any SITREPs, listed in local time (`↑`/`↓` pick, `/` filters the entry list, `PgUp`/`PgDn` scroll, `Esc` closes) |
@@ -252,6 +256,7 @@ squad lessons [<word>]                                             Index of shar
 squad list [--names]                                               List projects (name, kind, path, command; --names prints one name per line)
 squad remove <name>                                                Unregister (files are untouched)
 squad under <name> [<commander>]                                   Set whom an agent reports to (none clears it)
+squad worktree <name> <branch>                                     New agent on <branch> in a git worktree beside the repo (`W` in the manager)
 squad start <name>                                                 Open the manager on a project and start it
 squad update [--check]                                             Install the newest release (--check only looks)
 squad completion <powershell|bash>                                 Print shell completion script
@@ -314,6 +319,29 @@ Optional settings:
 - `scrollback = 5000` sets the lines kept per session (default 2000).
 
 The file is plain TOML — you can edit it by hand. Deleting it resets to empty.
+
+## Context and plan usage (Claude Code)
+
+So you do not have to keep typing `/usage` or `/context`, squad shows them:
+
+- **Context left** per agent: in its sidebar row (`ctx 62%`) and in the
+  terminal pane's title with tokens and the session's cost
+  (`ctx 62% left (76k/200k) · $1.24`, yellow below 30%).
+- **Plan limits** for your account (Pro, Max): the status bar's right side
+  shows what is left of the 5-hour and 7-day windows
+  (`5h 77% · 7d 59% left`); a window below 30% also says when it resets
+  (`5h 8% (1h05m)`), yellow below 30% and red below 10%. The figures come
+  from whichever agent replied last and stay after its session ends. API key
+  users have no plan limits, so only context and cost show.
+
+How: squad sets Claude Code's `statusLine` in the project's
+`.claude/settings.local.json` (next to its hooks) to `squad hook statusline`.
+Claude Code passes it the context, cost and limits after every reply; squad
+saves them for the manager and prints the status line. If you already have
+a status line in the project's `.claude/settings.json` or your
+`~/.claude/settings.json`, squad runs it and shows its output unchanged.
+One you set in `.claude/settings.local.json` itself is left alone, and then
+squad shows no usage for that project.
 
 ## Work history (automatic)
 

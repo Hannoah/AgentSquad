@@ -72,6 +72,7 @@ fn stop_kills_process_tree_unix() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let s = Session::spawn(&p, 24, 80).unwrap();
     let pid = s.child.process_id().expect("pty child pid");
@@ -120,6 +121,7 @@ fn stop_kills_orphaned_grandchildren_unix() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     for _ in 0..50 {
@@ -186,6 +188,7 @@ fn stop_kills_process_tree() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let s = Session::spawn(&p, 24, 80).unwrap();
     let pid = s.child.process_id().expect("pty child pid");
@@ -238,6 +241,7 @@ fn stop_kills_orphaned_grandchildren() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     let pid = s.child.process_id().expect("pty child pid");
@@ -290,6 +294,7 @@ fn session_sampling_tracks_a_live_tree() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     let pid = s.child.process_id().expect("pid");
@@ -343,6 +348,7 @@ fn pty_smoke() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     for _ in 0..100 {
@@ -371,6 +377,7 @@ fn tree_cpu_does_not_hide_a_waiting_prompt() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     s.usage = Some(Usage { cpu: 50.0, mem: 0 });
@@ -533,6 +540,7 @@ fn missing_folder_is_named_in_the_error() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let err = Session::spawn(&p, 24, 80)
         .err()
@@ -553,6 +561,7 @@ fn resize_repaint_is_not_agent_output() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 30, 100).unwrap();
     let settle = |s: &mut Session, ms: u64| {
@@ -587,6 +596,7 @@ fn scrollback_search_finds_ascii_and_hangul_matches_and_jumps() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 5, 40).unwrap();
     s.parser.process(
@@ -672,6 +682,7 @@ fn hook_needs_input_syncs_and_clears_prompt_hint() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 24, 80).unwrap();
     s.hook_file = Some(state_file.clone());
@@ -776,6 +787,7 @@ fn pty_capture_deduplicates_output_and_records_prompts() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut s = Session::spawn(&p, 8, 60).unwrap();
     s.input(b"\x1b[A").unwrap();

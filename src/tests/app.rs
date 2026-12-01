@@ -17,6 +17,7 @@ fn proj(name: &str, path: &str, cmd: &[&str]) -> Project {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     }
 }
 
@@ -506,6 +507,7 @@ fn crashed_services_restart_up_to_five_times_then_stop() {
             reports_to: None,
             pinned: false,
             restart_on_crash: flag,
+            worktree: false,
         };
         let mut s = Session::spawn(&p, 24, 80).unwrap();
         for _ in 0..100 {
@@ -684,7 +686,7 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     app.context_sel = 0;
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(
-        app.context_sel, 9,
+        app.context_sel, 10,
         "Up wraps to last stopped menu item (Remove project)"
     );
     app.on_key(key(KeyCode::Char('j')), 24, 54);

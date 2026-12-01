@@ -128,6 +128,7 @@ fn every_agent_project_gets_a_squad_folder_when_it_has_none() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let agent = scratch_dir("ensure-agent");
     ensure_agent(&mk(&agent, Kind::Agent));

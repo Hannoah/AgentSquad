@@ -13,6 +13,7 @@ fn config_roundtrip() {
             reports_to: None,
             pinned: false,
             restart_on_crash: false,
+            worktree: false,
         }],
         scrollback: None,
         ..Default::default()
@@ -49,6 +50,7 @@ fn order_groups_agents_first() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let ps = vec![mk(Kind::Service), mk(Kind::Agent), mk(Kind::Service)];
     assert_eq!(display_order(&ps), vec![1, 0, 2]);
@@ -132,6 +134,7 @@ fn filter_matches_name_and_command() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let ps = vec![
         mk("api", &["node", "server.js"], Kind::Service),
@@ -156,6 +159,7 @@ fn filter_tokens_narrow_by_status_and_kind() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let ps = vec![
         mk("api", Kind::Service),
@@ -254,6 +258,7 @@ fn relocate_renames_agent_and_followers() {
         reports_to: up.map(String::from),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut p = vec![
         mk("old", "/w/old", Kind::Agent, None),
@@ -287,6 +292,7 @@ fn persist_helpers_keep_other_writers_projects() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     // Single-threaded section: AGENTSQUAD_CONFIG is process-global, and
     // no other test reads it.
@@ -403,6 +409,7 @@ fn remove_unregisters_project() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut projects = vec![mk("a"), mk("b")];
     let mut slots: Vec<Option<u8>> = vec![None, Some(1)];
@@ -442,6 +449,7 @@ fn remove_persists_to_config_file() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let config = Config {
         projects: vec![mk("a"), mk("b")],
@@ -472,6 +480,7 @@ fn merge_appends_missing_projects() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let mut c = Config {
         projects: vec![mk("a")],
@@ -551,6 +560,7 @@ fn service_naming_looks_through_shells_and_live_foreground() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     assert_eq!(live_name(&p, None), "my-dir");
     assert_eq!(live_name(&p, Some("jarvis")), "jarvis");
@@ -630,6 +640,7 @@ fn empty_command_errors_instead_of_panicking() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let err = Session::spawn(&p, 24, 80)
         .err()
@@ -697,6 +708,7 @@ fn add_preview_name_matches_what_gets_registered() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let existing = vec![mk("node")];
     let none: Vec<String> = Vec::new();
@@ -726,6 +738,7 @@ fn filter_matches_path_too() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let projects = vec![mk("web", "/work/my-api"), mk("other", "/work/site")];
     assert_eq!(apply_filter(&projects, "my-api"), vec![0]);
@@ -744,6 +757,7 @@ fn startup_selection_prefers_explicit_then_last_then_first() {
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     // Config order: svc, a1, a2. Sidebar order: agents first, so a1, a2, svc.
     let projects = vec![
@@ -780,6 +794,7 @@ fn chain_of_command_orders_ranks_and_briefs() {
         reports_to: under.map(Into::into),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     // Registered out of rank order: company, soldier, platoon.
     let p = vec![
@@ -817,6 +832,7 @@ fn orders_reach_every_depth_below_a_commander() {
         reports_to: under.map(Into::into),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     };
     let p = vec![
         mk("company", None),
@@ -842,6 +858,7 @@ fn agent_in(name: &str, dir: &str, under: Option<&str>) -> Project {
         reports_to: under.map(Into::into),
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     }
 }
 
@@ -956,6 +973,7 @@ fn pinned_projects_list_first_within_their_group() {
         reports_to: None,
         pinned,
         restart_on_crash: false,
+        worktree: false,
     };
     let ps = vec![
         mk("a", Kind::Agent, false),

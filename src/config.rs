@@ -67,6 +67,10 @@ pub struct Project {
     /// Listed first in its group (`f` in the manager).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// squad made this folder as a git worktree (`W`): removing the project
+    /// also removes the worktree when it has no uncommitted changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree: bool,
 }
 impl Project {
     /// Agents always keep an operations log (their work history lives in it);
@@ -858,6 +862,7 @@ pub fn build_project(
         reports_to: None,
         pinned: false,
         restart_on_crash: false,
+        worktree: false,
     })
 }
 /// The name a new project would get, guessed from the typed text alone (no

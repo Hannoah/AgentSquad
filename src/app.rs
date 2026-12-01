@@ -174,6 +174,8 @@ pub(crate) enum SendTo {
     All,
     /// A new commander name for the selected agent.
     Under,
+    /// The branch of a new worktree agent made from the selected project.
+    Worktree,
 }
 
 /// Remote quick-reply popup for an agent waiting on user input (`?`).
@@ -479,6 +481,43 @@ impl SearchState {
     }
 }
 
+/// The account's plan limits as last reported (see `App::plan_limits`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlanLimits {
+    pub(crate) at: std::time::SystemTime,
+    pub(crate) five_hour: Option<crate::usage::Limit>,
+    pub(crate) seven_day: Option<crate::usage::Limit>,
+}
+
+impl PlanLimits {
+    /// Windows whose reset time has not passed yet.
+    pub(crate) fn live(
+        &self,
+        now_secs: u64,
+    ) -> (Option<crate::usage::Limit>, Option<crate::usage::Limit>) {
+        (
+            crate::usage::live(self.five_hour, now_secs),
+            crate::usage::live(self.seven_day, now_secs),
+        )
+    }
+}
+
+/// The newest limits among `current` and the sessions' snapshots.
+pub(crate) fn newest_plan_limits<'a>(
+    current: Option<PlanLimits>,
+    snapshots: impl Iterator<Item = &'a (crate::usage::AgentUsage, std::time::SystemTime)>,
+) -> Option<PlanLimits> {
+    snapshots
+        .filter(|(u, _)| u.has_limits())
+        .map(|(u, at)| PlanLimits {
+            at: *at,
+            five_hour: u.five_hour,
+            seven_day: u.seven_day,
+        })
+        .chain(current)
+        .max_by_key(|p| p.at)
+}
+
 pub(crate) struct App {
     pub(crate) cfg: Config,
     pub(crate) sessions: Vec<Option<Session>>,
@@ -533,6 +572,12 @@ pub(crate) struct App {
     /// Model tests (`t` in Management O): `(name, reply or error)`.
     pub(crate) model_tx: mpsc::Sender<(String, Result<String, String>)>,
     pub(crate) model_rx: mpsc::Receiver<(String, Result<String, String>)>,
+    /// The Claude plan's 5-hour and 7-day limits from the newest status line
+    /// snapshot any session wrote, kept after that session ends.
+    pub(crate) plan_limits: Option<PlanLimits>,
+    /// Worktree agents being created on a worker (`W`).
+    pub(crate) wt_tx: mpsc::Sender<crate::worktree::Done>,
+    pub(crate) wt_rx: mpsc::Receiver<crate::worktree::Done>,
     /// Off-thread `git status` checks for non-hooked agent task completions: project name.
     pub(crate) nudge_tx: mpsc::Sender<String>,
     pub(crate) nudge_rx: mpsc::Receiver<String>,
@@ -649,6 +694,7 @@ impl App {
         });
         let (start_tx, start_rx) = mpsc::channel::<Started>();
         let (upd_tx, upd_rx) = mpsc::channel::<UpdateMsg>();
+        let (wt_tx, wt_rx) = mpsc::channel::<crate::worktree::Done>();
         let (model_tx, model_rx) = mpsc::channel();
         let (nudge_tx, nudge_rx) = mpsc::channel();
         if update_check_enabled() {
@@ -699,6 +745,9 @@ impl App {
             model_rx,
             nudge_tx,
             nudge_rx,
+            plan_limits: None,
+            wt_tx,
+            wt_rx,
             update_offer: None,
             confirm_update: false,
             applied: None,
@@ -1216,6 +1265,21 @@ impl App {
                 self.sampling = true;
             }
             self.last_sample = Instant::now();
+        }
+        let limits = newest_plan_limits(
+            self.plan_limits,
+            self.sessions
+                .iter()
+                .flatten()
+                .filter_map(|s| s.claude_usage.as_ref()),
+        );
+        if limits != self.plan_limits {
+            self.plan_limits = limits;
+            self.dirty = true;
+        }
+        while let Ok(done) = self.wt_rx.try_recv() {
+            self.finish_worktree(done);
+            self.dirty = true;
         }
         while let Ok((name, r)) = self.model_rx.try_recv() {
             let one_line = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
