@@ -33,9 +33,10 @@ impl App {
             };
             let sess = self.sessions.get(pi).and_then(|o| o.as_ref());
             let fg = sess.and_then(|s| s.fg_name.as_deref());
-            let name = live_name(p, fg);
+            let name = sanitize_chrome_line(live_name(p, fg));
+            let max_tip = usize::from(f.area().width.saturating_sub(self.side_rect.right()));
             spans.push(Span::styled(
-                format!(" {} · {name} ", target + 1),
+                fit(&format!(" {} · {name} ", target + 1), max_tip),
                 Style::default()
                     .fg(kind_color(p.kind))
                     .add_modifier(ratatui::style::Modifier::BOLD),
@@ -43,9 +44,11 @@ impl App {
             if let Some(s) = sess {
                 if s.status.is_running() {
                     if p.kind == Kind::Agent && s.phase() == AgentPhase::NeedsInput {
-                        let ask = s.prompt_hint.as_deref().unwrap_or("Awaiting orders");
+                        let ask = sanitize_chrome_line(
+                            s.prompt_hint.as_deref().unwrap_or("Awaiting orders"),
+                        );
                         spans.push(Span::styled(
-                            format!("? {} ", fit(ask, 42)),
+                            format!("? {} ", fit(&ask, 42.min(max_tip))),
                             Style::default()
                                 .fg(Color::Yellow)
                                 .add_modifier(ratatui::style::Modifier::BOLD),
@@ -163,15 +166,16 @@ impl App {
                     sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
                 let shown_name: &str = &shown;
                 let mut detail = String::new();
-                if let Some(b) = self.branch_of(pi) {
-                    detail.push_str(" ⎇");
-                    detail.push_str(b);
+                if !is_running && status != "Stopped" {
+                    detail.push(' ');
+                    detail.push_str(status);
                 }
                 if is_running {
                     if let Some(s) = sess {
-                        if let Some(started) = s.started {
-                            detail.push(' ');
-                            detail.push_str(&uptime_label(started.elapsed().as_secs()));
+                        if let Some(u) = s.usage {
+                            if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
+                                detail.push_str(" · !MEM");
+                            }
                         }
                         if p.kind == Kind::Agent {
                             let quiet = s.last_output.map(|t| t.elapsed().as_secs());
@@ -181,7 +185,6 @@ impl App {
                             } else if s.phase() == AgentPhase::Done && !s.acked {
                                 detail.push_str(" · new");
                             }
-                            // Context left, so a nearly full agent shows before it compacts.
                             if let Some(note) = s
                                 .claude_usage
                                 .as_ref()
@@ -191,14 +194,19 @@ impl App {
                                 detail.push_str(&note);
                             }
                         }
+                        if let Some(started) = s.started {
+                            detail.push(' ');
+                            detail.push_str(&uptime_label(started.elapsed().as_secs()));
+                        }
                         if let Some(u) = s.usage {
                             detail.push_str(" · ");
                             detail.push_str(&usage_label(u));
-                            if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
-                                detail.push('!');
-                            }
                         }
                     }
+                }
+                if let Some(b) = self.branch_of(pi) {
+                    detail.push_str(" ⎇");
+                    detail.push_str(b);
                 }
                 if k == Kind::Service && !is_bare_shell(&p.command) {
                     detail.push(' ');
@@ -225,13 +233,12 @@ impl App {
                 } else {
                     None
                 };
-                // Waiting agents get a yellow bar, and unread finished agents
-                // get a green bar so they stand out at a glance in the list.
-                let needs_input = agent_phase == Some(AgentPhase::NeedsInput) && Some(pi) != sel_pi;
-                let done_unacked = agent_phase == Some(AgentPhase::Done)
-                    && sess.is_some_and(|s| !s.acked)
-                    && Some(pi) != sel_pi;
-                let mark = if needs_input || done_unacked {
+                // Waiting agents get a yellow bar, unread finished agents a green
+                // bar, and crashed/errored sessions a red bar.
+                let needs_input = agent_phase == Some(AgentPhase::NeedsInput);
+                let done_unacked =
+                    agent_phase == Some(AgentPhase::Done) && sess.is_some_and(|s| !s.acked);
+                let mark = if (needs_input || done_unacked || needs_att) && Some(pi) != sel_pi {
                     "▎"
                 } else {
                     mark
@@ -240,6 +247,10 @@ impl App {
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(ratatui::style::Modifier::BOLD)
+                } else if needs_att {
+                    Style::default()
+                        .fg(Color::Red)
+                        .add_modifier(ratatui::style::Modifier::BOLD)
                 } else if done_unacked {
                     Style::default()
                         .fg(Color::Green)
@@ -247,11 +258,16 @@ impl App {
                 } else {
                     row_style
                 };
-                // The selected row is one reversed bar: a colored glyph here
-                // would turn its cell into a differently colored block, so
-                // the glyph shape alone says what state it is in.
                 let status_span_style = if Some(pi) == sel_pi {
-                    row_style
+                    if needs_input {
+                        row_style.fg(Color::Yellow)
+                    } else if needs_att {
+                        row_style.fg(Color::Red)
+                    } else if done_unacked {
+                        row_style.fg(Color::Green)
+                    } else {
+                        row_style
+                    }
                 } else {
                     let (base_fg, is_bold) = if let Some(ph) = agent_phase {
                         match ph {
@@ -277,7 +293,7 @@ impl App {
                     st
                 };
                 let detail_style = if Some(pi) == sel_pi {
-                    row_style
+                    Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
                 } else {
                     Style::default().add_modifier(ratatui::style::Modifier::DIM)
                 };
@@ -333,12 +349,10 @@ impl App {
                 let prefix = format!("{mark}{n} ");
                 let status_full = if let Some(ph) = agent_phase {
                     ph.icon(self.tick).0
-                } else if is_running {
-                    format!("{}", status_glyph(status, self.tick))
                 } else if status == "Starting" {
-                    format!("{} Starting", spinner_frame(self.tick))
+                    format!("{}", spinner_frame(self.tick))
                 } else {
-                    format!("{} {status}", status_glyph(status, self.tick))
+                    format!("{}", status_glyph(status, self.tick))
                 };
                 let (status_w, name_w, detail_w) = row_widths(
                     inner_w,
@@ -363,7 +377,7 @@ impl App {
                     Span::styled(name_head, tree_style),
                     Span::styled(
                         name_tail,
-                        if needs_input {
+                        if needs_input && Some(pi) != sel_pi {
                             mark_style
                         } else {
                             row_name_style(Some(pi) == sel_pi, status, p.kind)
@@ -406,16 +420,25 @@ impl App {
             }
             if !any {
                 targets.push(None);
+                let empty_msg = if collapsed {
+                    "  -"
+                } else if self.cfg.projects.is_empty() && k == Kind::Agent {
+                    "  (none · a to add)"
+                } else {
+                    "  (none)"
+                };
                 items.push(
-                    ListItem::new(if collapsed { "  -" } else { "  (none)" })
+                    ListItem::new(empty_msg)
                         .style(Style::default().add_modifier(ratatui::style::Modifier::DIM)),
                 );
             }
         }
+        items.push(ListItem::new(Line::from("")));
+        targets.push(None);
         items.push(ListItem::new(Line::from(Span::styled(
             if collapsed { "Mgmt" } else { "Management" },
             Style::default()
-                .fg(Color::Cyan)
+                .fg(Color::Gray)
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ))));
         targets.push(None);
@@ -444,11 +467,11 @@ impl App {
                 Line::from(format!("  {key_tag}"))
             } else {
                 Line::from(vec![
-                    Span::raw(format!("  {label} ")),
                     Span::styled(
-                        key_tag,
+                        format!("  {key_tag} "),
                         Style::default().add_modifier(ratatui::style::Modifier::DIM),
                     ),
+                    Span::raw(format!(" {label}")),
                 ])
             };
             items.push(ListItem::new(line).style(row_style));
@@ -489,18 +512,31 @@ impl App {
                     .add_modifier(ratatui::style::Modifier::BOLD),
             )));
         } else {
-            block = block.title(list_title(self.cfg.projects.len(), self.order.len()));
+            let full_title = list_title(self.cfg.projects.len(), self.order.len());
+            let title = if width(&full_title) + 6 <= usize::from(panel.width) {
+                full_title
+            } else if self.order.len() == self.cfg.projects.len() {
+                "Squad".to_string()
+            } else {
+                format!("Squad ({}/{})", self.order.len(), self.cfg.projects.len())
+            };
+            let used_left = width(&title) + 2;
+            block = block.title(title);
             let mut right_spans = Vec::new();
-            if !self.filter_buf.is_empty() && panel.width >= 28 {
-                let q = fit(&self.filter_buf.as_str(), 8);
+            let mut avail_right =
+                usize::from(panel.width.saturating_sub(2)).saturating_sub(used_left + 3);
+            if !self.filter_buf.is_empty() && avail_right >= 6 {
+                let q = fit(&self.filter_buf.as_str(), (avail_right - 3).min(8));
+                let chip = format!(" /{q} ");
+                avail_right = avail_right.saturating_sub(width(&chip));
                 right_spans.push(Span::styled(
-                    format!(" /{q} "),
+                    chip,
                     Style::default()
                         .fg(Color::Magenta)
                         .add_modifier(ratatui::style::Modifier::BOLD),
                 ));
             }
-            if self.attention_sort && panel.width >= 24 {
+            if self.attention_sort && avail_right >= 4 {
                 right_spans.push(Span::styled(
                     " ⇅! ",
                     Style::default()
@@ -525,7 +561,12 @@ impl App {
         }
         f.render_widget(List::new(window).block(block), panel);
         if total_items > visible_rows {
-            scrollbar(f, panel, total_items, sel_row.unwrap_or(self.list_offset));
+            scrollbar(
+                f,
+                panel,
+                total_items.saturating_sub(visible_rows) + 1,
+                self.list_offset,
+            );
         }
     }
 }

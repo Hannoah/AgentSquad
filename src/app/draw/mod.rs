@@ -7,30 +7,38 @@ pub(super) fn modal(f: &mut Frame, title: &str, color: Color, lines: Vec<Line<'s
     let popup = modal_rect(&lines, f.area());
     f.render_widget(ratatui::widgets::Clear, popup);
     f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .title(Line::from(Span::styled(
-                    format!(" {title} "),
-                    Style::default()
-                        .fg(color)
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                ))),
-        ),
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(Line::from(Span::styled(
+                        format!(" {title} "),
+                        Style::default()
+                            .fg(color)
+                            .add_modifier(ratatui::style::Modifier::BOLD),
+                    ))),
+            ),
         popup,
     );
 }
 
 /// The scrollbar on the right border of `area`: `len` rows, now at `pos`.
+/// Inset vertically by 1 row when `area.height >= 3` so rounded corners stay intact.
 pub(crate) fn scrollbar(f: &mut Frame, area: Rect, len: usize, pos: usize) {
+    let track = if area.height >= 3 {
+        Rect::new(area.x, area.y + 1, area.width, area.height - 2)
+    } else {
+        area
+    };
     f.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None)
             .track_symbol(Some("░"))
             .thumb_symbol("█"),
-        area,
+        track,
         &mut ScrollbarState::new(len).position(pos),
     );
 }
@@ -78,6 +86,42 @@ impl App {
             self.draw_add(f);
         }
         self.draw_vault_modal(f);
+        // Urgent warnings/errors stay visible as a compact top-right toast
+        // when an input mode hides the status-bar message line.
+        if matches!(
+            self.mode,
+            Mode::Filter | Mode::Search | Mode::Send | Mode::Add
+        ) && matches!(self.message.1, Notice::Warn | Notice::Error)
+            && self.message.0 != self.hints
+        {
+            self.draw_urgent_toast(f);
+        }
+    }
+
+    fn draw_urgent_toast(&self, f: &mut Frame) {
+        let area = f.area();
+        if area.width < 20 || area.height < 4 {
+            return;
+        }
+        let max_w = usize::from(area.width.saturating_sub(4)).min(52);
+        let text = fit(&sanitize_chrome_line(&self.message.0), max_w);
+        let w = (width(&text) as u16 + 4).min(area.width);
+        let rect = Rect::new(area.x + area.width.saturating_sub(w + 1), area.y + 1, w, 3);
+        let color = match self.message.1 {
+            Notice::Error => Color::Red,
+            Notice::Warn => Color::Yellow,
+            Notice::Info => Color::Cyan,
+        };
+        f.render_widget(ratatui::widgets::Clear, rect);
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(text, notice_style(self.message.1)))).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(color)),
+            ),
+            rect,
+        );
     }
 
     /// What a project without a session is doing: waiting, or on its way up.
@@ -106,7 +150,7 @@ pub(super) const MGMT_ITEMS: [MgmtItem; 8] = [
     },
     MgmtItem {
         idx: 1,
-        label: "Environment Variable",
+        label: "Environment variables",
         key: "E",
         row_id: ENV_ROW,
     },

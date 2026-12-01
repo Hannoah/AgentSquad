@@ -22,12 +22,62 @@ impl App {
             .and_then(|(u, _)| crate::usage::pane_note(u));
         let scroll_note = sel_session.and_then(|s| {
             let n = s.parser.screen().scrollback();
-            let fresh = s
-                .last_output
-                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5));
-            scroll_note_text(n, fresh)
+            if n == 0 {
+                return None;
+            }
+            if panel.width < 70 || self.search.active {
+                Some(format!("↑{n} · Shift+End"))
+            } else {
+                let fresh = s
+                    .last_output
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5));
+                scroll_note_text(n, fresh)
+            }
         });
-        let zoom_note = (self.zoom && self.mode == Mode::Focus).then(|| "ZOOM".to_string());
+        let zoom_active = self.zoom && self.mode == Mode::Focus;
+        // Usage and zoom ride in the top-right title; compute them first so the
+        // left title can budget its width cleanly.
+        let claude_note = claude_note.filter(|_| panel.width >= 90);
+        let ctx_low = claude_note.is_some()
+            && sel_session
+                .and_then(|s| s.claude_usage.as_ref())
+                .and_then(|(u, _)| u.ctx_left_pct())
+                .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
+        let mut right_spans: Vec<Span<'static>> = Vec::new();
+        let mut top_right_w: usize = 0;
+        if panel.width >= 24 && (zoom_active || panel.width >= 48) {
+            if zoom_active {
+                right_spans.push(Span::styled(
+                    " ZOOM ",
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                ));
+                top_right_w += 6;
+            }
+            if panel.width >= 48 {
+                let extra = [claude_note, usage_note.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                if !extra.is_empty() {
+                    let prefix = if zoom_active { "· " } else { " " };
+                    let text = format!("{prefix}{extra} ");
+                    top_right_w += width(&text);
+                    right_spans.push(Span::styled(
+                        text,
+                        if ctx_low {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default().add_modifier(ratatui::style::Modifier::DIM)
+                        },
+                    ));
+                }
+            }
+        }
+        let left_budget =
+            usize::from(panel.width.saturating_sub(2)).saturating_sub(top_right_w + 1);
         // The mode shows in the border color and the status-bar chip, so the
         // title keeps only what the session is and how it is doing.
         let title = sel_pi
@@ -36,16 +86,26 @@ impl App {
                 let sel_phase = sel_session.map(|s| s.phase());
                 let (disp_status, disp_style) =
                     pane_status_display(sel_status, sel_uptime, self.tick, p.kind, sel_phase);
-                let branch = sel_pi
+                let badge_w = 4 + width(p.kind.as_str()) + width(&disp_status);
+                let name_budget = left_budget.saturating_sub(badge_w);
+                let raw_name = sanitize_chrome_line(&live_pane_title(p, sel_fg));
+                let raw_branch = sel_pi
                     .and_then(|pi| self.branch_of(pi))
                     .map(|b| format!(" ⎇{}", sanitize_chrome_line(b)))
                     .unwrap_or_default();
+                let name_fit = fit(&raw_name, name_budget.max(4));
+                let branch_budget = name_budget.saturating_sub(width(&name_fit));
+                let branch_fit = if branch_budget >= 4 && !raw_branch.is_empty() {
+                    fit(&raw_branch, branch_budget)
+                } else {
+                    String::new()
+                };
                 Line::from(vec![
                     Span::styled(
-                        sanitize_chrome_line(&live_pane_title(p, sel_fg)),
+                        name_fit,
                         Style::default().add_modifier(ratatui::style::Modifier::BOLD),
                     ),
-                    Span::styled(branch, Style::default().fg(Color::Magenta)),
+                    Span::styled(branch_fit, Style::default().fg(Color::Magenta)),
                     Span::raw(" ["),
                     Span::styled(
                         p.kind.as_str(),
@@ -75,7 +135,7 @@ impl App {
                         Span::raw("]"),
                     ])
                 } else {
-                    Line::from("No projects: squad add <path>")
+                    Line::from("No projects · press a to add")
                 }
             });
         let mut block = Block::default()
@@ -83,41 +143,8 @@ impl App {
             .border_type(BorderType::Rounded)
             .border_style(pane_border_style(self.mode == Mode::Focus))
             .title(title);
-        // Usage and zoom ride in the top-right title; scroll position goes in
-        // the bottom-right border so standard 80-column terminals can still see it.
-        let claude_note = claude_note.filter(|_| panel.width >= 90);
-        let ctx_low = claude_note.is_some()
-            && sel_session
-                .and_then(|s| s.claude_usage.as_ref())
-                .and_then(|(u, _)| u.ctx_left_pct())
-                .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
-        let top_right = [zoom_note.clone(), claude_note, usage_note.clone()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        if !top_right.is_empty() && panel.width >= 48 {
-            block = block.title_top(
-                Line::from(Span::styled(
-                    format!(" {top_right} "),
-                    if ctx_low {
-                        Style::default().fg(Color::Yellow)
-                    } else {
-                        Style::default().add_modifier(ratatui::style::Modifier::DIM)
-                    },
-                ))
-                .right_aligned(),
-            );
-        } else if zoom_note.is_some() && panel.width >= 24 {
-            block = block.title_top(
-                Line::from(Span::styled(
-                    " ZOOM ",
-                    Style::default()
-                        .fg(Color::Green)
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                ))
-                .right_aligned(),
-            );
+        if !right_spans.is_empty() {
+            block = block.title_top(Line::from(right_spans).right_aligned());
         }
         if let Some(scroll) = scroll_note.filter(|_| panel.width >= 30) {
             block = block.title_bottom(
@@ -132,10 +159,10 @@ impl App {
         }
         if self.search.active && self.search.pi == sel_pi && !self.search.buf.is_empty() {
             let label = if self.search.matches.is_empty() {
-                format!(" Find \"{}\": 0 ", fit(&self.search.buf.as_str(), 12))
+                format!(" Find \"{}\": 0 · Esc ", fit(&self.search.buf.as_str(), 12))
             } else {
                 format!(
-                    " Find \"{}\": {}/{} ",
+                    " Find \"{}\": {}/{} · F3/⇧F3 · Esc ",
                     fit(&self.search.buf.as_str(), 12),
                     self.search.idx + 1,
                     self.search.matches.len()
@@ -156,6 +183,33 @@ impl App {
                     })
                     .add_modifier(ratatui::style::Modifier::BOLD),
             )));
+        }
+        // Exited session banner sits in the bottom border so it never hides
+        // the final line of stdout/stderr.
+        if let Some(s) = sel_session.filter(|s| !s.status.is_running() && !s.dismissed_exit) {
+            if panel.width >= 30 {
+                let bg = if s.status.needs_attention() {
+                    Color::Red
+                } else {
+                    Color::DarkGray
+                };
+                block = block.title_bottom(
+                    Line::from(vec![
+                        Span::styled(
+                            format!(" {} ", s.status),
+                            Style::default()
+                                .fg(Color::White)
+                                .bg(bg)
+                                .add_modifier(ratatui::style::Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            " Enter/r restart · Esc dismiss ",
+                            Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                        ),
+                    ])
+                    .right_aligned(),
+                );
+            }
         }
         let inner = block.inner(panel);
         f.render_widget(block, panel);
@@ -211,32 +265,6 @@ impl App {
                     scrollback_len.saturating_sub(s.scroll),
                 );
             }
-            // A finished session leaves its last output on screen; say so
-            // and say how to bring it back, right where the eyes are.
-            if !s.status.is_running() && !s.dismissed_exit && inner.height > 0 {
-                let bg = if s.status.needs_attention() {
-                    Color::Red
-                } else {
-                    Color::DarkGray
-                };
-                f.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled(
-                            format!(" {} ", s.status),
-                            Style::default()
-                                .fg(Color::White)
-                                .bg(bg)
-                                .add_modifier(ratatui::style::Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            " Enter/r restart · Esc dismiss ",
-                            Style::default().add_modifier(ratatui::style::Modifier::DIM),
-                        ),
-                    ]))
-                    .alignment(Alignment::Right),
-                    ratatui::layout::Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
-                );
-            }
             if self.mode == Mode::Focus && s.scroll == 0 && !screen.hide_cursor() {
                 let (r, c) = screen.cursor_position();
                 if r < inner.height && c < inner.width {
@@ -249,41 +277,54 @@ impl App {
             let mut rows = vec![
                 (
                     "Folder   ",
-                    shorten_middle(&p.path.display().to_string(), max_val),
+                    shorten_middle(
+                        &sanitize_chrome_line(&p.path.display().to_string()),
+                        max_val,
+                    ),
                 ),
-                ("Command  ", fit(&join_command(&p.command), max_val)),
+                (
+                    "Command  ",
+                    fit(&sanitize_chrome_line(&join_command(&p.command)), max_val),
+                ),
             ];
-            if let Some(sup) = &p.reports_to {
-                rows.push(("Reports  ", sup.clone()));
-            }
-            if p.autostart {
-                rows.push(("Auto     ", "starts with manager".to_string()));
+            let tight = inner.height < 8;
+            if !tight {
+                if let Some(sup) = &p.reports_to {
+                    rows.push(("Reports  ", fit(&sanitize_chrome_line(sup), max_val)));
+                }
+                if p.autostart {
+                    rows.push(("Auto     ", "starts with manager".to_string()));
+                }
             }
             let row_w = rows
                 .iter()
-                .map(|(k, v)| k.chars().count() + v.chars().count())
+                .map(|(k, v)| width(k) + width(v))
                 .max()
                 .unwrap_or(0);
-            let mut card = vec![
-                Line::from(vec![
-                    Span::styled(
-                        p.name.clone(),
-                        Style::default()
-                            .fg(Color::Cyan)
-                            .add_modifier(ratatui::style::Modifier::BOLD),
-                    ),
-                    Span::raw(" "),
-                    Span::styled(
-                        format!("[{}]", p.kind.as_str()),
-                        Style::default()
-                            .fg(kind_color(p.kind))
-                            .add_modifier(ratatui::style::Modifier::BOLD),
-                    ),
-                ]),
-                Line::from(""),
-            ];
+            let kind_tag = format!("[{}]", p.kind.as_str());
+            let name_max = usize::from(inner.width)
+                .saturating_sub(width(&kind_tag) + 1)
+                .max(4);
+            let mut card = vec![Line::from(vec![
+                Span::styled(
+                    fit(&sanitize_chrome_line(&p.name), name_max),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                ),
+                Span::raw(" "),
+                Span::styled(
+                    kind_tag,
+                    Style::default()
+                        .fg(kind_color(p.kind))
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                ),
+            ])];
+            if !tight {
+                card.push(Line::from(""));
+            }
             for (k, v) in rows {
-                let pad_r = row_w.saturating_sub(k.chars().count() + v.chars().count());
+                let pad_r = row_w.saturating_sub(width(k) + width(&v));
                 card.push(Line::from(vec![
                     Span::styled(k, Style::default().fg(Color::DarkGray)),
                     Span::raw(v),
@@ -294,7 +335,9 @@ impl App {
             if p.has_ledger() {
                 hints.push(("h", "history"));
             }
-            card.push(Line::from(""));
+            if !tight {
+                card.push(Line::from(""));
+            }
             card.push(Line::from(hint_spans(hints_that_fit(
                 &hints,
                 usize::from(inner.width),

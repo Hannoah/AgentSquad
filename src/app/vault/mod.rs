@@ -197,6 +197,8 @@ pub(crate) struct VaultModal {
     pub(crate) top: std::cell::Cell<usize>,
     pub(crate) picked: BTreeSet<String>,
     pub(crate) confirm_delete: Option<String>,
+    pub(crate) filter: LineInput,
+    pub(crate) filtering: bool,
     pub(crate) kind: VaultKindState,
 }
 
@@ -208,6 +210,8 @@ impl VaultModal {
             top: Default::default(),
             picked,
             confirm_delete: None,
+            filter: LineInput::new(),
+            filtering: false,
             kind,
         }
     }
@@ -248,6 +252,9 @@ impl VaultModal {
     }
 
     pub(crate) fn wants_text_input(&self) -> bool {
+        if self.filtering {
+            return true;
+        }
         match &self.kind {
             VaultKindState::Env { editor, .. } => editor.is_some(),
             VaultKindState::Skill { editor, .. } => editor.is_some(),

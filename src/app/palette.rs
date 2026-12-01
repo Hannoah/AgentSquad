@@ -3,58 +3,121 @@
 
 use super::*;
 
-/// One palette entry: what it does, the key it replays, the key's label.
+/// One palette entry: what it does, the key it replays, the key's label, and category.
 pub(crate) struct PaletteItem {
     pub(crate) label: &'static str,
     pub(crate) key: KeyCode,
     pub(crate) key_label: &'static str,
+    pub(crate) cat: &'static str,
 }
 
-const fn item(label: &'static str, key: KeyCode, key_label: &'static str) -> PaletteItem {
+const fn item(
+    label: &'static str,
+    key: KeyCode,
+    key_label: &'static str,
+    cat: &'static str,
+) -> PaletteItem {
     PaletteItem {
         label,
         key,
         key_label,
+        cat,
     }
 }
 
 /// Every manager action the palette offers, in the order shown unfiltered.
 pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
-    item("Open session (start if stopped)", KeyCode::Enter, "Enter"),
-    item("Send message", KeyCode::Char('m'), "m"),
-    item("Quick reply to a waiting agent", KeyCode::Char('w'), "w"),
-    item("Next project needing attention", KeyCode::Tab, "Tab"),
-    item("Toggle attention sort", KeyCode::Char('t'), "t"),
-    item("Toggle zoom", KeyCode::Char('z'), "z"),
-    item("Collapse or expand sidebar", KeyCode::Char('['), "["),
-    item("Add project", KeyCode::Char('a'), "a"),
-    item("Edit project", KeyCode::Char('e'), "e"),
-    item("Pin or unpin project", KeyCode::Char('f'), "f"),
-    item("New worktree agent (git worktree)", KeyCode::Char('W'), "W"),
-    item("Merge worktree agent back", KeyCode::Char('J'), "J"),
-    item("Set commander (reports to)", KeyCode::Char('u'), "u"),
-    item("Order everyone under a commander", KeyCode::Char('o'), "o"),
-    item("Brief the agent on .squad/", KeyCode::Char('b'), "b"),
-    item("History (work log, SITREPs)", KeyCode::Char('h'), "h"),
-    item("Git status and diff", KeyCode::Char('g'), "g"),
-    item("Filter projects", KeyCode::Char('/'), "/"),
-    item("Find in this session", KeyCode::Char('F'), "F"),
-    item("Find in all sessions", KeyCode::Char('G'), "G"),
-    item("Stop session", KeyCode::Char('s'), "s"),
-    item("Restart session", KeyCode::Char('r'), "r"),
-    item("Start all stopped", KeyCode::Char('S'), "S"),
-    item("Remove project", KeyCode::Char('d'), "d"),
-    item("Memory monitor", KeyCode::Char('M'), "M"),
-    item("Environment variables", KeyCode::Char('E'), "E"),
-    item("Skills", KeyCode::Char('K'), "K"),
-    item("Tools (MCP, CLI)", KeyCode::Char('T'), "T"),
-    item("References", KeyCode::Char('R'), "R"),
-    item("Lessons", KeyCode::Char('L'), "L"),
-    item("LLM models", KeyCode::Char('O'), "O"),
-    item("Servers (ssh)", KeyCode::Char('V'), "V"),
-    item("Install found update", KeyCode::Char('U'), "U"),
-    item("Help", KeyCode::Char('?'), "?"),
-    item("Quit", KeyCode::Char('q'), "q"),
+    item(
+        "Open session (start if stopped)",
+        KeyCode::Enter,
+        "Enter",
+        "Session",
+    ),
+    item("Send message", KeyCode::Char('m'), "m", "Session"),
+    item(
+        "Quick reply to a waiting agent",
+        KeyCode::Char('w'),
+        "w",
+        "Agent",
+    ),
+    item(
+        "Next project needing attention",
+        KeyCode::Tab,
+        "Tab",
+        "View",
+    ),
+    item("Toggle attention sort", KeyCode::Char('t'), "t", "View"),
+    item("Toggle zoom", KeyCode::Char('z'), "z", "View"),
+    item(
+        "Collapse or expand sidebar",
+        KeyCode::Char('['),
+        "[",
+        "View",
+    ),
+    item("Add project", KeyCode::Char('a'), "a", "Session"),
+    item("Edit project", KeyCode::Char('e'), "e", "Session"),
+    item(
+        "Toggle auto-restart on crash",
+        KeyCode::Char('A'),
+        "A",
+        "Session",
+    ),
+    item("Pin or unpin project", KeyCode::Char('f'), "f", "View"),
+    item(
+        "New worktree agent (git worktree)",
+        KeyCode::Char('W'),
+        "W",
+        "Agent",
+    ),
+    item(
+        "Merge worktree agent back",
+        KeyCode::Char('J'),
+        "J",
+        "Agent",
+    ),
+    item(
+        "Set commander (reports to)",
+        KeyCode::Char('u'),
+        "u",
+        "Agent",
+    ),
+    item(
+        "Order everyone under a commander",
+        KeyCode::Char('o'),
+        "o",
+        "Agent",
+    ),
+    item(
+        "Brief the agent on .squad/",
+        KeyCode::Char('b'),
+        "b",
+        "Agent",
+    ),
+    item(
+        "History (work log, SITREPs)",
+        KeyCode::Char('h'),
+        "h",
+        "View",
+    ),
+    item("Git status and diff", KeyCode::Char('g'), "g", "View"),
+    item("Filter projects", KeyCode::Char('/'), "/", "View"),
+    item("Find in this session", KeyCode::Char('F'), "F", "View"),
+    item("Find in all sessions", KeyCode::Char('G'), "G", "View"),
+    item("Stop session", KeyCode::Char('s'), "s", "Session"),
+    item("Restart session", KeyCode::Char('r'), "r", "Session"),
+    item("Start all stopped", KeyCode::Char('S'), "S", "Session"),
+    item("Remove project", KeyCode::Char('d'), "d", "Session"),
+    item("Memory monitor", KeyCode::Char('M'), "M", "System"),
+    item("Environment variables", KeyCode::Char('E'), "E", "Vault"),
+    item("Skills", KeyCode::Char('K'), "K", "Vault"),
+    item("Tools (MCP, CLI)", KeyCode::Char('T'), "T", "Vault"),
+    item("References", KeyCode::Char('R'), "R", "Vault"),
+    item("Lessons", KeyCode::Char('L'), "L", "Vault"),
+    item("LLM models", KeyCode::Char('O'), "O", "Vault"),
+    item("Servers (ssh)", KeyCode::Char('V'), "V", "Vault"),
+    item("Install found update", KeyCode::Char('U'), "U", "System"),
+    item("Help", KeyCode::Char('?'), "?", "System"),
+    item("Quit", KeyCode::Char('q'), "q", "System"),
 ];
 
 /// Rows of matches the palette shows at once.
@@ -90,6 +153,33 @@ pub(crate) fn palette_matches(query: &str) -> Vec<usize> {
 }
 
 impl App {
+    pub(crate) fn palette_applicable(&self, it: &PaletteItem) -> bool {
+        let sel_proj = self
+            .order
+            .get(self.selected)
+            .and_then(|&pi| self.cfg.projects.get(pi));
+        match it.key {
+            KeyCode::Char('U') => self.update_offer.is_some() || self.applied.is_some(),
+            KeyCode::Char('J') => sel_proj.is_some_and(|p| p.worktree),
+            KeyCode::Char('A') => sel_proj.is_some_and(|p| p.kind == Kind::Service),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn palette_hits(&self, query: &str) -> Vec<usize> {
+        let mut hits = palette_matches(query);
+        // Keep exact-prefix ordering when searching, but push inapplicable
+        // context items below applicable ones.
+        hits.sort_by_key(|&i| !self.palette_applicable(&PALETTE_ITEMS[i]));
+        hits
+    }
+
+    pub(crate) fn palette_rect(area: Rect) -> Rect {
+        let w = area.width.saturating_sub(8).clamp(44, 64);
+        let h = (PALETTE_ROWS as u16 + 6).min(area.height);
+        fixed_rect(w, h, area)
+    }
+
     /// `:` opens the palette over the manager.
     pub(crate) fn open_palette(&mut self) {
         self.palette = Some(Palette {
@@ -98,27 +188,63 @@ impl App {
         });
     }
 
+    pub(crate) fn run_palette_hit(&mut self, hit: Option<usize>, rows: u16, cols: u16) {
+        self.palette = None;
+        if let Some(i) = hit {
+            // Replayed as the manager key, so it behaves exactly the same.
+            let key = KeyEvent::new(PALETTE_ITEMS[i].key, KeyModifiers::NONE);
+            self.key_manager_or_confirm(key, rows, cols);
+        }
+    }
+
     pub(crate) fn key_palette(&mut self, k: KeyEvent, rows: u16, cols: u16) {
-        let Some(p) = self.palette.as_mut() else {
+        let Some(p) = self.palette.as_ref() else {
             return;
         };
-        let n = palette_matches(&p.query.as_str()).len();
+        let hits = self.palette_hits(&p.query.as_str());
+        let n = hits.len();
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Esc => self.palette = None,
-            KeyCode::Down => p.sel = if n == 0 { 0 } else { (p.sel + 1) % n },
-            KeyCode::Up => p.sel = if n == 0 { 0 } else { (p.sel + n - 1) % n },
-            KeyCode::Enter => {
-                let hit = palette_matches(&p.query.as_str()).get(p.sel).copied();
-                self.palette = None;
-                if let Some(i) = hit {
-                    // Replayed as the manager key, so it behaves exactly the same.
-                    let key = KeyEvent::new(PALETTE_ITEMS[i].key, KeyModifiers::NONE);
-                    self.key_manager_or_confirm(key, rows, cols);
+            KeyCode::Down | KeyCode::Char('n') if k.code == KeyCode::Down || ctrl => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.sel = if n == 0 { 0 } else { (p.sel + 1) % n };
                 }
             }
-            _ => {
-                if p.query.edit_key(k) == Some(true) {
+            KeyCode::Up | KeyCode::Char('p') if k.code == KeyCode::Up || ctrl => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.sel = if n == 0 { 0 } else { (p.sel + n - 1) % n };
+                }
+            }
+            KeyCode::PageDown => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.sel = (p.sel + PALETTE_ROWS).min(n.saturating_sub(1));
+                }
+            }
+            KeyCode::PageUp => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.sel = p.sel.saturating_sub(PALETTE_ROWS);
+                }
+            }
+            KeyCode::Home => {
+                if let Some(p) = self.palette.as_mut() {
                     p.sel = 0;
+                }
+            }
+            KeyCode::End => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.sel = n.saturating_sub(1);
+                }
+            }
+            KeyCode::Enter => {
+                let hit = hits.get(p.sel).copied();
+                self.run_palette_hit(hit, rows, cols);
+            }
+            _ => {
+                if let Some(p) = self.palette.as_mut() {
+                    if p.query.edit_key(k) == Some(true) {
+                        p.sel = 0;
+                    }
                 }
             }
         }
@@ -128,9 +254,16 @@ impl App {
         let Some(p) = &self.palette else {
             return;
         };
+        let popup = Self::palette_rect(f.area());
+        f.render_widget(ratatui::widgets::Clear, popup);
         let query = p.query.as_str();
-        let hits = palette_matches(&query);
-        let top = p.sel.saturating_sub(PALETTE_ROWS - 1);
+        let hits = self.palette_hits(&query);
+        let inner_h = usize::from(popup.height.saturating_sub(2));
+        let vis_rows = inner_h.saturating_sub(4).clamp(1, PALETTE_ROWS);
+        let top = p.sel.saturating_sub(vis_rows.saturating_sub(1));
+        let inner_w = usize::from(popup.width.saturating_sub(2));
+        let (left, cur, right) = p.query.render_parts();
+        let (left, cur, right) = input_window(&left, cur, &right, inner_w.saturating_sub(4));
         let mut lines = vec![
             Line::from(vec![
                 Span::styled(
@@ -139,8 +272,12 @@ impl App {
                         .fg(Color::Cyan)
                         .add_modifier(ratatui::style::Modifier::BOLD),
                 ),
-                Span::raw(query.to_string()),
-                Span::styled("█", Style::default().fg(Color::DarkGray)),
+                Span::raw(left),
+                Span::styled(
+                    cur.to_string(),
+                    Style::default().bg(Color::White).fg(Color::Black),
+                ),
+                Span::raw(right),
             ]),
             Line::from(""),
         ];
@@ -150,29 +287,75 @@ impl App {
                 Style::default().fg(Color::DarkGray),
             )));
         }
-        for (row, &i) in hits.iter().enumerate().skip(top).take(PALETTE_ROWS) {
+        let key_col_w = 7usize;
+        let cat_col_w = 9usize;
+        let label_w = inner_w.saturating_sub(key_col_w + cat_col_w + 2).max(12);
+        for (row, &i) in hits.iter().enumerate().skip(top).take(vis_rows) {
             let it = &PALETTE_ITEMS[i];
+            let ok = self.palette_applicable(it);
             let style = if row == p.sel {
                 selected_row_style()
+            } else if !ok {
+                Style::default().add_modifier(ratatui::style::Modifier::DIM)
             } else {
                 Style::default()
             };
+            let cat_style = if row == p.sel {
+                style
+            } else {
+                Style::default().add_modifier(ratatui::style::Modifier::DIM)
+            };
+            let lbl = fit(it.label, label_w);
+            let pad = label_w.saturating_sub(width(&lbl));
             lines.push(Line::from(vec![
-                Span::styled(format!(" {:<38}", it.label), style),
+                Span::styled(format!(" {lbl}{}", " ".repeat(pad)), style),
+                Span::styled(format!("{:<8}", it.cat), cat_style),
                 Span::styled(
                     format!("{:>6} ", it.key_label),
                     style
-                        .fg(Color::Cyan)
+                        .fg(if row == p.sel {
+                            Color::Reset
+                        } else if ok {
+                            Color::Cyan
+                        } else {
+                            Color::DarkGray
+                        })
                         .add_modifier(ratatui::style::Modifier::BOLD),
                 ),
             ]));
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(hint_spans(&[
-            ("↑↓", "pick"),
-            ("Enter", "runs"),
-            ("Esc", "closes"),
-        ])));
-        draw::modal(f, "Commands", Color::Cyan, lines);
+        let title = if hits.len() > vis_rows {
+            format!(
+                " Commands ({}-{} of {}) ",
+                top + 1,
+                (top + vis_rows).min(hits.len()),
+                hits.len()
+            )
+        } else {
+            format!(" Commands ({}) ", hits.len())
+        };
+        let footer = popup_footer_line(
+            &[("↑↓", "pick"), ("Enter", "runs"), ("Esc", "closes")],
+            usize::from(popup.width.saturating_sub(4)),
+        );
+        f.render_widget(
+            Paragraph::new(lines).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(Color::Cyan))
+                    .title(Line::from(Span::styled(
+                        title,
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(ratatui::style::Modifier::BOLD),
+                    )))
+                    .title_bottom(footer.right_aligned()),
+            ),
+            popup,
+        );
+        if hits.len() > vis_rows {
+            draw::scrollbar(f, popup, hits.len().saturating_sub(vis_rows) + 1, top);
+        }
     }
 }

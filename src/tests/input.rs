@@ -238,7 +238,7 @@ fn help_popup_survives_inside_clicks() {
     use ratatui::layout::Rect;
     let area = Rect::new(0, 0, 100, 30);
     let popup = help_popup(area);
-    assert!(popup.width <= 66 && popup.height == help_lines().len() as u16 + 2);
+    assert!(popup.width <= 66 && popup.height == (help_lines().len() as u16 + 2).min(area.height));
     assert!(popup.contains(ratatui::layout::Position::new(popup.x + 2, popup.y + 2)));
 }
 
@@ -410,4 +410,15 @@ fn ime_plan_switches_hangul_and_never_keeps_full_width() {
     assert_eq!(plan(false, HAN | FULL, 1, None), (None, Some((HAN, 1))));
     // A re-sync after a manual 한/영 toggle keeps the first saved state.
     assert_eq!(plan(true, HAN, 1, Some((HAN, 1))).0, Some((HAN, 1)));
+}
+
+#[test]
+fn confirm_destructive_key_rejects_enter_and_accepts_y() {
+    assert_eq!(confirm_destructive_key(KeyCode::Enter), None);
+    assert_eq!(confirm_destructive_key(KeyCode::Char('y')), Some(true));
+    assert_eq!(confirm_destructive_key(KeyCode::Char('Y')), Some(true));
+    assert_eq!(confirm_destructive_key(KeyCode::Char('ㅛ')), Some(true));
+    assert_eq!(confirm_destructive_key(KeyCode::Char('n')), Some(false));
+    assert_eq!(confirm_destructive_key(KeyCode::Char('ㅜ')), Some(false));
+    assert_eq!(confirm_destructive_key(KeyCode::Esc), Some(false));
 }

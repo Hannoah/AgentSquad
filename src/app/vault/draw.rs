@@ -68,13 +68,16 @@ impl App {
             return;
         };
         let title = self.vault_title(m);
+        let tabs = vault_tab_line(m);
         let (popup, parts, has_editor) =
-            vault_modal_layout(f, &title, m.has_editor(), m.editor_rows());
+            vault_modal_layout(f, &title, tabs, m.has_editor(), m.editor_rows());
         let Some(parts) = parts else {
             return;
         };
 
-        self.draw_vault_list(f, m, popup, parts[0], parts[1]);
+        if parts[1].height > 0 {
+            self.draw_vault_list(f, m, popup, parts[0], parts[1]);
+        }
 
         if let (true, true) = (has_editor, m.has_editor()) {
             self.draw_vault_editor(f, m, parts[2]);
@@ -89,10 +92,21 @@ impl App {
             _ if m.confirm_delete.is_some() => vault_delete_confirm_line(
                 m.delete_kind(),
                 m.confirm_delete.as_deref().unwrap_or(""),
+                if m.is_env() {
+                    self.cfg.projects.len()
+                } else {
+                    0
+                },
             ),
             _ if m.has_editor() => Line::from(Span::styled(
                 m.editor_footer_hint(),
                 Style::default().fg(Color::DarkGray),
+            )),
+            _ if m.filtering => Line::from(input_line(
+                "Filter: ".to_string(),
+                &m.filter,
+                " (Enter keeps, Esc clears)".to_string(),
+                usize::from(parts[3].width),
             )),
             _ => vault_footer_line(
                 m.target,
@@ -119,7 +133,6 @@ impl App {
         let prefix = if can_pick { "    " } else { "  " };
         let prefix_cols = if can_pick { 6 } else { 4 };
         let rows = usize::from(list_area.height).max(1);
-        let len = self.vault_len(&m.kind);
 
         let (kind_w, name_w, badge_w, detail_w, head_text) = match &m.kind {
             VaultKindState::Env { project_dotenv, .. } => {
@@ -243,10 +256,17 @@ impl App {
             );
         }
 
-        let local_lines = self.vault_local_only_lines(m, kind_w, name_w, detail_w);
+        let indices = self.vault_filtered_indices(m);
+        let len = indices.len();
+        let local_lines = self.vault_local_only_lines(m, can_pick, kind_w, name_w, detail_w);
         if len == 0 {
+            let empty_msg = if m.filter.is_empty() {
+                m.empty_hint().to_string()
+            } else {
+                format!("No matches for \"{}\"", m.filter.as_str())
+            };
             let mut empty_lines = vec![Line::from(Span::styled(
-                m.empty_hint(),
+                empty_msg,
                 Style::default().add_modifier(ratatui::style::Modifier::DIM),
             ))];
             empty_lines.extend(local_lines.into_iter().take(rows.saturating_sub(1)));
@@ -254,34 +274,50 @@ impl App {
             return;
         }
 
-        let total = len + 1;
-        let start = keep_visible(m.top.get(), m.sel.min(total - 1), rows);
+        let local_count = local_lines.len();
+        let total = len + 1 + local_count;
+        let start = keep_visible(m.top.get(), m.sel.min(len), rows);
         m.top.set(start);
 
         let mut list: Vec<Line> = (start..len.min(start + rows))
-            .map(|i| self.vault_entry_line(m, i, kind_w, name_w, detail_w, badge_w, can_pick))
+            .map(|vis_i| {
+                self.vault_entry_line(
+                    m,
+                    indices[vis_i],
+                    vis_i == m.sel && !m.has_editor(),
+                    kind_w,
+                    name_w,
+                    detail_w,
+                    badge_w,
+                    can_pick,
+                )
+            })
             .collect();
 
         if (start..start + rows).contains(&len) {
             list.push(vault_new_row(m.noun(), m.sel >= len && !m.has_editor()));
         }
-        if list.len() < rows {
-            list.extend(local_lines.into_iter().take(rows - list.len()));
+        let local_start = start.saturating_sub(len + 1);
+        let rem = rows.saturating_sub(list.len());
+        if rem > 0 {
+            list.extend(local_lines.into_iter().skip(local_start).take(rem));
         }
         f.render_widget(Paragraph::new(list), list_area);
         if total > rows {
-            crate::app::draw::scrollbar(f, popup, total, m.sel);
+            crate::app::draw::scrollbar(f, popup, total.saturating_sub(rows) + 1, start);
         }
     }
 
     fn vault_local_only_lines(
         &self,
         m: &VaultModal,
+        can_pick: bool,
         kind_w: usize,
         name_w: usize,
         detail_w: usize,
     ) -> Vec<Line<'static>> {
         let dim = Style::default().add_modifier(ratatui::style::Modifier::DIM);
+        let pad_prefix = if can_pick { "    " } else { "  " };
         match &m.kind {
             VaultKindState::Env {
                 project_dotenv,
@@ -298,11 +334,9 @@ impl App {
                     };
                     Line::from(Span::styled(
                         format!(
-                            "    {:<kw$}  {:<vw$}  local",
-                            fit(k, name_w),
-                            fit(&shown_val, detail_w),
-                            kw = name_w,
-                            vw = detail_w
+                            "{pad_prefix}{}  {}  local",
+                            pad_cols(k, name_w),
+                            pad_cols(&shown_val, detail_w),
                         ),
                         dim,
                     ))
@@ -314,11 +348,9 @@ impl App {
                 .map(|name| {
                     Line::from(Span::styled(
                         format!(
-                            "    {:<nw$}  {:<dw$}  local",
-                            fit(name, name_w),
-                            "(project skill)",
-                            nw = name_w,
-                            dw = detail_w
+                            "{pad_prefix}{}  {}  local",
+                            pad_cols(name, name_w),
+                            pad_cols("(project skill)", detail_w),
                         ),
                         dim,
                     ))
@@ -330,13 +362,10 @@ impl App {
                 .map(|(name, kind)| {
                     Line::from(Span::styled(
                         format!(
-                            "    {:<kw$} {:<nw$}  {:<cw$}  local",
-                            kind.as_str(),
-                            fit(name, name_w),
-                            "(project tool)",
-                            kw = kind_w,
-                            nw = name_w,
-                            cw = detail_w
+                            "{pad_prefix}{} {}  {}  local",
+                            pad_cols(kind.as_str(), kind_w),
+                            pad_cols(name, name_w),
+                            pad_cols("(project tool)", detail_w),
                         ),
                         dim,
                     ))
@@ -348,11 +377,9 @@ impl App {
                 .map(|name| {
                     Line::from(Span::styled(
                         format!(
-                            "    {:<nw$}  {:<dw$}  local",
-                            fit(name, name_w),
-                            "(project reference)",
-                            nw = name_w,
-                            dw = detail_w
+                            "{pad_prefix}{}  {}  local",
+                            pad_cols(name, name_w),
+                            pad_cols("(project reference)", detail_w),
                         ),
                         dim,
                     ))
@@ -367,13 +394,13 @@ impl App {
         &self,
         m: &VaultModal,
         i: usize,
+        active: bool,
         kind_w: usize,
         name_w: usize,
         detail_w: usize,
         badge_w: usize,
         can_pick: bool,
     ) -> Line<'static> {
-        let active = i == m.sel;
         let row_style = vault_row_style(active);
         match &m.kind {
             VaultKindState::Env {
@@ -390,12 +417,12 @@ impl App {
                     envvault::mask_value(&entry.value)
                 };
                 spans.push(Span::styled(
-                    format!("{:<kw$}", fit(&entry.key, name_w), kw = name_w),
+                    pad_cols(&entry.key, name_w),
                     row_style.add_modifier(ratatui::style::Modifier::BOLD),
                 ));
                 spans.push(Span::styled("  ", row_style));
                 spans.push(Span::styled(
-                    format!("{:<vw$}", fit(&shown_val, detail_w), vw = detail_w),
+                    pad_cols(&shown_val, detail_w),
                     if active || *reveal {
                         row_style
                     } else {
@@ -411,6 +438,8 @@ impl App {
                     };
                     let b_style = if active {
                         row_style
+                            .fg(b_color)
+                            .add_modifier(ratatui::style::Modifier::BOLD)
                     } else {
                         Style::default().fg(b_color)
                     };
@@ -690,23 +719,32 @@ impl App {
                 editor: Some(ed), ..
             } => {
                 let avail = ed_w.saturating_sub(14).max(4);
-                for (fi, (label, input)) in [
-                    ("Name", &ed.name),
-                    ("Desc", &ed.desc),
-                    ("Path/Body", &ed.body),
+                let multiline_warn =
+                    ed.preserved_multiline.is_some() && ed.body.as_str() == ed.initial_body_preview;
+                for (fi, (label, input, ph)) in [
+                    ("Name", &ed.name, None),
+                    ("Desc", &ed.desc, Some("(optional)")),
+                    (
+                        "Path/Body",
+                        &ed.body,
+                        Some("folder, SKILL.md, or inline text"),
+                    ),
                 ]
                 .iter()
                 .enumerate()
                 {
-                    ed_lines.push(render_editor_input_row(
-                        label,
-                        9,
-                        input,
-                        ed.field == fi,
-                        avail,
-                    ));
+                    let row =
+                        render_editor_input_row_ph(label, 9, input, ed.field == fi, avail, *ph);
+                    ed_lines.push(row);
                 }
-                ed_lines.push(editor_hint_or_err(&ed.err, ed_w, false));
+                if multiline_warn && ed.err.is_empty() {
+                    ed_lines.push(Line::from(Span::styled(
+                        fit("(multiline — editing Path/Body replaces full body)", ed_w),
+                        Style::default().fg(Color::Yellow),
+                    )));
+                } else {
+                    ed_lines.push(editor_hint_or_err(&ed.err, ed_w, false));
+                }
             }
             VaultKindState::Tool {
                 editor: Some(ed), ..
@@ -754,23 +792,29 @@ impl App {
                 editor: Some(ed), ..
             } => {
                 let avail = ed_w.saturating_sub(11).max(4);
-                for (fi, (label, input)) in
-                    [("Name", &ed.name), ("URL", &ed.url), ("Desc", &ed.desc)]
-                        .iter()
-                        .enumerate()
+                for (fi, (label, input, ph)) in [
+                    ("Name", &ed.name, Some("(optional · inferred from URL)")),
+                    ("URL", &ed.url, Some("https://...")),
+                    ("Desc", &ed.desc, Some("(optional)")),
+                ]
+                .iter()
+                .enumerate()
                 {
-                    ed_lines.push(render_editor_input_row(
+                    ed_lines.push(render_editor_input_row_ph(
                         label,
                         5,
                         input,
                         ed.field == fi,
                         avail,
+                        *ph,
                     ));
                 }
                 ed_lines.push(editor_hint_or_err(&ed.err, ed_w, false));
             }
             VaultKindState::Model {
-                editor: Some(ed), ..
+                editor: Some(ed),
+                reveal,
+                ..
             } => {
                 let avail = ed_w.saturating_sub(14).max(4);
                 let bold = Style::default().add_modifier(ratatui::style::Modifier::BOLD);
@@ -793,7 +837,6 @@ impl App {
                     (1usize, ("Name", &ed.name)),
                     (2usize, ("Model", &ed.model)),
                     (3usize, ("Endpoint", &ed.endpoint)),
-                    (4usize, ("Token", &ed.token)),
                 ] {
                     ed_lines.push(render_editor_input_row(
                         label,
@@ -801,6 +844,27 @@ impl App {
                         input,
                         ed.field == fi,
                         avail,
+                    ));
+                }
+                if *reveal {
+                    ed_lines.push(render_editor_input_row(
+                        "Token",
+                        8,
+                        &ed.token,
+                        ed.field == 4,
+                        avail,
+                    ));
+                } else {
+                    let mut masked = LineInput::new();
+                    let stars = "*".repeat(ed.token.as_str().chars().count());
+                    masked.set(&stars);
+                    ed_lines.push(render_editor_input_row_ph(
+                        "Token",
+                        8,
+                        &masked,
+                        ed.field == 4,
+                        avail,
+                        Some("(hidden · v reveals)"),
                     ));
                 }
                 ed_lines.push(editor_hint_or_err(&ed.err, ed_w, ed.field == 0));
@@ -827,6 +891,12 @@ impl App {
     }
 }
 
+fn pad_cols(s: &str, col_w: usize) -> String {
+    let fitted = fit(s, col_w);
+    let pad = col_w.saturating_sub(width(&fitted));
+    format!("{fitted}{}", " ".repeat(pad))
+}
+
 fn push_vault_name_detail(
     spans: &mut Vec<Span<'static>>,
     name: &str,
@@ -837,12 +907,12 @@ fn push_vault_name_detail(
     row_style: Style,
 ) {
     spans.push(Span::styled(
-        format!("{:<nw$}", fit(name, name_w), nw = name_w),
+        pad_cols(name, name_w),
         row_style.add_modifier(ratatui::style::Modifier::BOLD),
     ));
     spans.push(Span::styled("  ", row_style));
     spans.push(Span::styled(
-        format!("{:<dw$}", fit(detail, detail_w), dw = detail_w),
+        pad_cols(detail, detail_w),
         if active {
             row_style
         } else {
@@ -871,15 +941,64 @@ pub(super) fn step_modal_sel(cur: usize, len: usize, up: bool) -> usize {
     }
 }
 
+fn vault_tab_line(m: &VaultModal) -> Line<'static> {
+    let tabs: &[(&str, bool)] = if m.target == VaultTarget::AddForm {
+        &[
+            ("E:Env", m.is_env()),
+            ("K:Skills", m.is_skill()),
+            ("T:Tools", m.is_tool()),
+            ("R:Refs", m.is_ref()),
+        ]
+    } else {
+        &[
+            ("E:Env", m.is_env()),
+            ("K:Skills", m.is_skill()),
+            ("T:Tools", m.is_tool()),
+            ("R:Refs", m.is_ref()),
+            ("O:Models", m.is_model()),
+            ("V:Srv", m.is_server()),
+        ]
+    };
+    let mut spans = vec![Span::raw(" ")];
+    for (i, &(label, on)) in tabs.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" ", Style::default()));
+        }
+        spans.push(Span::styled(
+            label,
+            if on {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(ratatui::style::Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            },
+        ));
+    }
+    if !m.filter.is_empty() {
+        spans.push(Span::styled(
+            format!(" /{} ", m.filter.as_str()),
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+        ));
+    } else {
+        spans.push(Span::raw(" "));
+    }
+    Line::from(spans).right_aligned()
+}
+
 fn vault_modal_layout(
     f: &mut Frame,
     title: &str,
+    tabs: Line<'static>,
     has_editor_flag: bool,
     editor_rows: u16,
 ) -> (Rect, Option<std::rc::Rc<[Rect]>>, bool) {
     let popup = vault_popup(f.area());
     f.render_widget(ratatui::widgets::Clear, popup);
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::Cyan))
@@ -889,19 +1008,38 @@ fn vault_modal_layout(
                 .fg(Color::Cyan)
                 .add_modifier(ratatui::style::Modifier::BOLD),
         )));
+    if popup.width >= 60 {
+        block = block.title_top(tabs);
+    }
     let inner = block.inner(popup);
     f.render_widget(block, popup);
     if inner.height == 0 {
         return (popup, None, false);
     }
-    let has_editor = has_editor_flag && inner.height >= editor_rows + 4;
-    let header_h: u16 = u16::from(inner.height >= 4);
-    let editor_h: u16 = if has_editor { editor_rows } else { 0 };
+    let compact_editor = has_editor_flag && inner.height < editor_rows + 4;
+    let has_editor = has_editor_flag;
+    let header_h: u16 = if compact_editor {
+        0
+    } else {
+        u16::from(inner.height >= 4)
+    };
+    let editor_h: u16 = if compact_editor {
+        inner.height.saturating_sub(1)
+    } else if has_editor {
+        editor_rows
+    } else {
+        0
+    };
+    let list_constraint = if compact_editor {
+        Constraint::Length(0)
+    } else {
+        Constraint::Min(1)
+    };
     let parts = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(header_h),
-            Constraint::Min(1),
+            list_constraint,
             Constraint::Length(editor_h),
             Constraint::Length(1),
         ])
@@ -953,7 +1091,13 @@ fn vault_sync_badge(
         None => ("           ", Color::Reset),
     };
     let b_style = if active {
-        row_style
+        if matches!(state, Some(SyncState::Differs)) || (state.is_some() && !checked) {
+            row_style
+                .fg(b_color)
+                .add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            row_style
+        }
     } else {
         Style::default().fg(b_color)
     };
@@ -989,9 +1133,22 @@ fn render_editor_input_row(
     active: bool,
     avail: usize,
 ) -> Line<'static> {
+    render_editor_input_row_ph(label, label_w, input, active, avail, None)
+}
+
+fn render_editor_input_row_ph(
+    label: &str,
+    label_w: usize,
+    input: &LineInput,
+    active: bool,
+    avail: usize,
+    placeholder: Option<&str>,
+) -> Line<'static> {
     let mark = if active { ">" } else { " " };
     let lbl_style = if active {
-        Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(ratatui::style::Modifier::BOLD)
     } else {
         Style::default().fg(Color::DarkGray)
     };
@@ -1009,6 +1166,21 @@ fn render_editor_input_row(
             vs.bg(Color::White).fg(Color::Black),
         ));
         row.push(Span::styled(r, vs));
+        if input.is_empty() {
+            if let Some(ph) = placeholder {
+                row.push(Span::styled(
+                    fit(ph, avail.saturating_sub(2)),
+                    Style::default().fg(Color::DarkGray),
+                ));
+            }
+        }
+    } else if input.is_empty() {
+        if let Some(ph) = placeholder {
+            row.push(Span::styled(
+                fit(ph, avail),
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
     } else {
         row.push(Span::raw(fit(&input.as_str(), avail)));
     }
@@ -1037,9 +1209,14 @@ fn editor_hint_or_err(err: &str, max_w: usize, has_toggle: bool) -> Line<'static
     }
 }
 
-fn vault_delete_confirm_line(kind: &str, name: &str) -> Line<'static> {
+fn vault_delete_confirm_line(kind: &str, name: &str, env_projects: usize) -> Line<'static> {
+    let prompt = if env_projects > 0 {
+        format!("Delete '{name}' from vault & {env_projects} .env?  ")
+    } else {
+        format!("Delete shared {kind} '{name}'?  ")
+    };
     let mut spans = vec![Span::styled(
-        format!("Delete shared {kind} '{name}'?  "),
+        prompt,
         Style::default()
             .fg(Color::Yellow)
             .add_modifier(ratatui::style::Modifier::BOLD),
@@ -1088,8 +1265,8 @@ fn vault_footer_line(
     if can_pick {
         hints.push(("Space", "toggle"));
     }
-    hints.extend([("a", "add"), ("e", "edit"), ("d", "del")]);
-    if can_pick {
+    hints.extend([("a", "add"), ("e", "edit"), ("d", "del"), ("/", "filter")]);
+    if can_pick && !has_test {
         hints.push(("A", "all"));
     }
     if has_reveal {

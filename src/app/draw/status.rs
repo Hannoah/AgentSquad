@@ -1,9 +1,70 @@
 use super::*;
 
 impl App {
+    pub(crate) fn status_chip(&self) -> (&'static str, Style) {
+        if self.palette.is_some() {
+            return (
+                " COMMANDS ",
+                Style::default().fg(Color::Black).bg(Color::Cyan),
+            );
+        }
+        if self.vault_modal.is_some() {
+            return (" VAULT ", Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
+        if self.procs.is_some() {
+            return (" PROCS ", Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
+        if self.git_view.is_some() {
+            return (" GIT ", Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
+        if let Some(h) = &self.history {
+            let lbl = if h.kind == "Lessons" {
+                " LESSONS "
+            } else {
+                " HISTORY "
+            };
+            return (lbl, Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
+        if self.gsearch.is_some() {
+            return (
+                " FIND ALL ",
+                Style::default().fg(Color::Black).bg(Color::Green),
+            );
+        }
+        if self.quick_reply.is_some() {
+            return (
+                " REPLY ",
+                Style::default().fg(Color::Black).bg(Color::Yellow),
+            );
+        }
+        if self.context_menu.is_some() {
+            return (" MENU ", Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
+        if !self.confirm_modals().is_empty() {
+            return (
+                " CONFIRM ",
+                Style::default().fg(Color::White).bg(Color::Red),
+            );
+        }
+        let sel_pi = self.order.get(self.selected).copied();
+        let focus_scrolled = self.mode == Mode::Focus
+            && sel_pi
+                .and_then(|pi| self.sessions.get(pi))
+                .and_then(|o| o.as_ref())
+                .is_some_and(|s| s.scroll > 0);
+        if focus_scrolled {
+            (
+                " SCROLL ",
+                Style::default().fg(Color::Black).bg(Color::LightYellow),
+            )
+        } else {
+            mode_chip(self.mode)
+        }
+    }
+
     pub(crate) fn draw_status(&mut self, f: &mut Frame, bar_area: Rect) {
         let sel_pi = self.order.get(self.selected).copied();
-        let (chip_text, chip_style) = mode_chip(self.mode);
+        let (chip_text, chip_style) = self.status_chip();
         let mut bar = vec![
             Span::styled(
                 chip_text,
@@ -37,18 +98,20 @@ impl App {
                         .is_some_and(|s| s.phase() == AgentPhase::NeedsInput)
             })
             .count();
+        let hide_telemetry = matches!(self.mode, Mode::Filter | Mode::Search | Mode::Send)
+            || self.message.0 != self.hints;
         let wait_w = if waiting_n > 0 {
-            format!(" ? {waiting_n}").chars().count() as u16
+            width(&format!(" ? {waiting_n}")) as u16
         } else {
             0
         };
         let fail_w = if failed_n > 0 {
-            format!(" ✖ {failed_n}").chars().count() as u16
+            width(&format!(" ✖ {failed_n}")) as u16
         } else {
             0
         };
         // Machine load is shown only when the bar has room for it.
-        let sys_text = if f.area().width >= 70 && self.sys.total > 0 {
+        let sys_text = if !hide_telemetry && f.area().width >= 70 && self.sys.total > 0 {
             self.sys.summary()
         } else {
             String::new()
@@ -56,7 +119,7 @@ impl App {
         let sys_w = if sys_text.is_empty() {
             0
         } else {
-            sys_text.chars().count() as u16 + 3
+            width(&sys_text) as u16 + 3
         };
         // The Claude plan's limits, so nobody has to ask Claude Code for /usage.
         let now_secs = SystemTime::now()
@@ -69,8 +132,29 @@ impl App {
         // Narrow bars keep the hints, unless a window is running low.
         let plan_low = crate::usage::tightest_left(five, seven)
             .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
-        let plan_text = if f.area().width >= 90 || (plan_low && f.area().width >= 60) {
-            crate::usage::limits_label(five, seven, now_secs).unwrap_or_default()
+        let plan_crit = crate::usage::tightest_left(five, seven)
+            .is_some_and(|l| l < crate::usage::CRITICAL_LEFT_PCT);
+        let is_claude_sel = sel_pi.is_some_and(|pi| {
+            self.sessions
+                .get(pi)
+                .and_then(|o| o.as_ref())
+                .is_some_and(|s| s.claude_usage.is_some())
+                || self
+                    .cfg
+                    .projects
+                    .get(pi)
+                    .and_then(|p| p.command.first())
+                    .and_then(|c| std::path::Path::new(c).file_stem())
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("claude"))
+        });
+        let plan_text = if is_claude_sel
+            && ((!hide_telemetry && f.area().width >= 90)
+                || (plan_low && (!hide_telemetry || plan_crit) && f.area().width >= 60))
+        {
+            crate::usage::limits_label(five, seven, now_secs)
+                .map(|l| format!("Claude {l}"))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -84,17 +168,20 @@ impl App {
         let plan_w = if plan_text.is_empty() {
             0
         } else {
-            plan_text.chars().count() as u16 + 3
+            width(&plan_text) as u16 + 3
         };
         // A found update stays visible even while the prompt waits for the
         // keyboard (e.g. you are typing into a session): `U` opens it.
-        let upd_text = self
-            .update_offer
-            .as_ref()
-            .filter(|_| !self.confirm_update && !self.updating)
-            .map(|t| format!(" ⬆ {t} (U)"))
-            .unwrap_or_default();
-        let upd_w = upd_text.chars().count() as u16;
+        let upd_text = if hide_telemetry {
+            String::new()
+        } else {
+            self.update_offer
+                .as_ref()
+                .filter(|_| !self.confirm_update && !self.updating)
+                .map(|t| format!(" ⬆ {t} (U)"))
+                .unwrap_or_default()
+        };
+        let upd_w = width(&upd_text) as u16;
         let status_row = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
@@ -108,7 +195,7 @@ impl App {
                 ),
             ])
             .split(bar_area);
-        let input_w = (status_row[0].width as usize).saturating_sub(chip_text.chars().count() + 1);
+        let input_w = (status_row[0].width as usize).saturating_sub(width(chip_text) + 1);
         // A notice (copied, a session died, memory limit) shows in a terminal
         // too; the hints return when it expires.
         if self.mode == Mode::Focus && self.message.0 == self.hints {
@@ -184,7 +271,7 @@ impl App {
         } else if self.mode == Mode::Help && self.message.0 == self.hints {
             bar.extend(fitted_hints(Mode::Help, input_w));
         } else if self.message.0 == self.hints {
-            if self.sidebar_collapsed && self.mode == Mode::Manager {
+            if (self.sidebar_collapsed || self.side_rect.width == 0) && self.mode == Mode::Manager {
                 let prefix = if let Some(m) = self.mgmt_sel {
                     MGMT_ITEMS
                         .iter()

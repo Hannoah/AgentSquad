@@ -14,6 +14,7 @@ impl App {
             Ok(k) => k,
             Err(e) => {
                 ed.err = e;
+                ed.field = 0;
                 return;
             }
         };
@@ -25,6 +26,7 @@ impl App {
             if old != valid_key {
                 if next_vault.vars.iter().any(|v| v.key == valid_key) {
                     ed.err = format!("{valid_key} already exists.");
+                    ed.field = 0;
                     return;
                 }
                 if let Some(pos) = next_vault.vars.iter().position(|v| v.key == old) {
@@ -106,6 +108,7 @@ impl App {
             Ok(n) => n,
             Err(e) => {
                 ed.err = e;
+                ed.field = 0;
                 return;
             }
         };
@@ -121,6 +124,7 @@ impl App {
                 Ok(pair) => pair,
                 Err(e) => {
                     ed.err = e;
+                    ed.field = 2;
                     return;
                 }
             }
@@ -189,6 +193,7 @@ impl App {
             Ok(n) => n,
             Err(e) => {
                 ed.err = e;
+                ed.field = 1;
                 return;
             }
         };
@@ -196,6 +201,7 @@ impl App {
             Ok(c) => c,
             Err(e) => {
                 ed.err = e;
+                ed.field = 2;
                 return;
             }
         };
@@ -215,6 +221,7 @@ impl App {
                     .any(|t| t.name.eq_ignore_ascii_case(&valid_name))
             {
                 ed.err = format!("{valid_name} already exists.");
+                ed.field = 0;
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
@@ -266,6 +273,7 @@ impl App {
             Ok(u) => u,
             Err(e) => {
                 ed.err = e;
+                ed.field = 1;
                 return;
             }
         };
@@ -278,6 +286,7 @@ impl App {
             Ok(n) => n,
             Err(e) => {
                 ed.err = e;
+                ed.field = 0;
                 return;
             }
         };
@@ -295,6 +304,7 @@ impl App {
                     .any(|r| r.name.eq_ignore_ascii_case(&valid_name))
             {
                 ed.err = format!("{valid_name} already exists.");
+                ed.field = 0;
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
@@ -350,6 +360,7 @@ impl App {
             Ok(n) => n,
             Err(e) => {
                 ed.err = e;
+                ed.field = 1;
                 return;
             }
         };
@@ -370,6 +381,7 @@ impl App {
         let old = ed.editing_name.clone().unwrap_or_else(|| name.clone());
         if old != name && next_vault.models.iter().any(|m| m.name == name) {
             ed.err = format!("{name} already exists.");
+            ed.field = 1;
             return;
         }
         match next_vault.models.iter().position(|m| m.name == old) {
@@ -415,6 +427,7 @@ impl App {
         let mut next = self.servers_vault.clone();
         if old != name && next.vars.iter().any(|s| s.key == name) {
             ed.err = format!("{name} already exists.");
+            ed.field = 0;
             return;
         }
         // The address it had, so its projects can follow a change.

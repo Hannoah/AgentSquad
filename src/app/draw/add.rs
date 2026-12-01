@@ -37,7 +37,9 @@ impl App {
     fn add_server_line(&self, modal_w: usize) -> Line<'static> {
         let active = self.add.field == 9;
         let label_style = if active {
-            Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(ratatui::style::Modifier::BOLD)
         } else {
             Style::default().fg(Color::DarkGray)
         };
@@ -103,30 +105,39 @@ impl App {
     }
 
     /// Rows the folder list takes under the Path row: a header plus
-    /// `PICK_ROWS`, reserved even when fewer match so the popup never jumps.
-    /// Zero when another field is active.
-    pub(crate) fn add_list_h(&self) -> u16 {
+    /// `pick_rows`, shrinking on short terminals so bottom fields never clip.
+    pub(crate) fn add_pick_rows_for(&self, area_h: u16) -> usize {
+        if area_h < 20 {
+            2
+        } else if area_h < 24 {
+            3
+        } else {
+            PICK_ROWS
+        }
+    }
+
+    pub(crate) fn add_list_h_for(&self, area_h: u16) -> u16 {
         if self.add.field == 0 && self.add_server_entry().is_none() {
-            1 + PICK_ROWS as u16
+            1 + self.add_pick_rows_for(area_h) as u16
         } else {
             0
         }
     }
 
-    /// The rows of `add_picks` on screen: at most `PICK_ROWS`, scrolled smoothly
+    /// The rows of `add_picks` on screen: at most `pick_rows`, scrolled smoothly
     /// via `keep_visible` so stepping up/down never jumps early.
-    pub(crate) fn add_pick_window(&self) -> std::ops::Range<usize> {
+    pub(crate) fn add_pick_window_for(&self, max_rows: usize) -> std::ops::Range<usize> {
         if self.add.field != 0 {
             return 0..0;
         }
         let n = self.add.picks.len();
-        let max_start = n.saturating_sub(PICK_ROWS);
+        let max_start = n.saturating_sub(max_rows);
         let start = match self.add.sel {
-            Some(s) => keep_visible(self.add.top.get().min(max_start), s, PICK_ROWS),
+            Some(s) => keep_visible(self.add.top.get().min(max_start), s, max_rows),
             None => 0,
         };
         self.add.top.set(start);
-        start..(start + PICK_ROWS).min(n)
+        start..(start + max_rows).min(n)
     }
 
     fn add_err_lines(&self, max_w: usize) -> Vec<Line<'static>> {
@@ -153,22 +164,28 @@ impl App {
     pub(crate) fn add_popup(&self, area: Rect) -> Rect {
         let modal_w = usize::from(72u16.min(area.width)).saturating_sub(2);
         let err_rows = self.add_err_lines(modal_w).len() as u16;
-        let rows = 10 + self.add_list_h() + u16::from(self.add_status().is_some()) + err_rows;
+        let extra = u16::from(self.add.kind == Kind::Service);
+        let rows = 10
+            + extra
+            + self.add_list_h_for(area.height)
+            + u16::from(self.add_status().is_some())
+            + err_rows;
         fixed_rect(72, rows + 2, area)
     }
 
     /// The folder list under the Path row: a header naming the folder it lists,
     /// then the visible rows (typed prefix in bold), padded to `add_list_h`.
-    fn add_list_lines(&self, modal_w: usize) -> Vec<Line<'static>> {
-        let h = usize::from(self.add_list_h());
+    fn add_list_lines(&self, modal_w: usize, area_h: u16) -> Vec<Line<'static>> {
+        let h = usize::from(self.add_list_h_for(area_h));
         if h == 0 {
             return Vec::new();
         }
+        let max_rows = self.add_pick_rows_for(area_h);
         let dim = Style::default().add_modifier(ratatui::style::Modifier::DIM);
         let typed = self.add.path.as_str();
         let n = self.add.picks.len();
-        let win = self.add_pick_window();
-        let count_note = if n > PICK_ROWS && !win.is_empty() {
+        let win = self.add_pick_window_for(max_rows);
+        let count_note = if n > max_rows && !win.is_empty() {
             format!("{}-{} of {n}", win.start + 1, win.end)
         } else {
             format!("{n}")
@@ -194,7 +211,7 @@ impl App {
             .rsplit(['\\', '/'])
             .next()
             .map_or(0, |s| s.chars().count());
-        for i in self.add_pick_window() {
+        for i in self.add_pick_window_for(max_rows) {
             let (label, _) = &self.add.picks[i];
             let on = self.add.sel == Some(i);
             let style = if on {
@@ -262,17 +279,27 @@ impl App {
         let skills_text = picked_summary(&self.add.skills, self.skills_vault.skills.len());
         let tools_text = picked_summary(&self.add.tools, self.tools_vault.tools.len());
         let refs_text = picked_summary(&self.add.refs, self.refs_vault.references.len());
-        let fields = [
-            (path_label, self.add.path.as_str()),
-            ("Kind", kind_hint.to_string()),
-            ("Command", cmd_text),
-            ("Autostart", autostart_hint),
-            ("Reports to", under_text),
-            ("Env (.env)", env_text),
-            ("Skills", skills_text),
-            ("Tools", tools_text),
-            ("References", refs_text),
+        let mut fields: Vec<(usize, &str, String)> = vec![
+            (0, path_label, self.add.path.as_str()),
+            (1, "Kind", kind_hint.to_string()),
+            (2, "Command", cmd_text),
+            (3, "Autostart", autostart_hint),
         ];
+        if self.add.kind == Kind::Service {
+            let restart_hint = if self.add.restart_on_crash {
+                "yes (Space toggles)"
+            } else {
+                "no (Space toggles)"
+            };
+            fields.push((10, "Auto-restart", restart_hint.to_string()));
+        }
+        fields.extend([
+            (4, "Reports to", under_text),
+            (5, "Env (.env)", env_text),
+            (6, "Skills", skills_text),
+            (7, "Tools", tools_text),
+            (8, "References", refs_text),
+        ]);
         let (path_mark, path_mark_color) = self.add_mark(modal_w);
         let mark_w = if path_mark.is_empty() {
             0
@@ -280,13 +307,16 @@ impl App {
             path_mark.chars().count() + 1
         };
         let mut lines = vec![self.add_server_line(modal_w)];
-        for (i, (label, val)) in fields.iter().enumerate() {
+        for (i, label, val) in &fields {
+            let i = *i;
             let active = i == self.add.field;
             let locked = (editing && !matches!(i, 0 | 2 | 3 | 5 | 6 | 7 | 8 | 9))
                 || (!editing && self.add.kind == Kind::Service && i == 4);
             let mark = if active { ">" } else { " " };
             let label_style = if active {
-                Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(ratatui::style::Modifier::BOLD)
             } else {
                 Style::default().fg(Color::DarkGray)
             };
@@ -332,7 +362,7 @@ impl App {
                 let shown = if i == 0 {
                     shorten_middle(val, avail)
                 } else {
-                    val.clone()
+                    fit(val, avail)
                 };
                 used += width(&shown);
                 row.push(Span::styled(
@@ -356,7 +386,7 @@ impl App {
             }
             lines.push(Line::from(row));
             if i == 0 {
-                lines.extend(self.add_list_lines(modal_w));
+                lines.extend(self.add_list_lines(modal_w, f.area().height));
             }
         }
         lines.extend(self.add_status());
@@ -368,7 +398,7 @@ impl App {
                     .border_type(BorderType::Rounded)
                     .title(Line::from(Span::styled(
                         if editing {
-                            " Edit project: path, cmd, autostart, capabilities (Enter save, Esc cancel) "
+                            " Edit project (Enter save, Esc cancel) "
                         } else {
                             " Add project (Enter save, Esc cancel) "
                         },
@@ -387,16 +417,16 @@ impl App {
 fn picked_summary(set: &BTreeSet<String>, vault_len: usize) -> String {
     if set.is_empty() {
         if vault_len == 0 {
-            "(none · Space/Enter adds)".to_string()
+            "(none · Space adds)".to_string()
         } else {
-            format!("({vault_len} shared · Space/Enter picks)")
+            format!("({vault_len} shared · Space picks)")
         }
     } else {
         let first = set.iter().next().map(String::as_str).unwrap_or("");
         if set.len() == 1 {
-            format!("{first} (Space/Enter edits)")
+            format!("{first} (Space edits)")
         } else {
-            format!("{first} +{} (Space/Enter edits)", set.len() - 1)
+            format!("{first} +{} (Space edits)", set.len() - 1)
         }
     }
 }

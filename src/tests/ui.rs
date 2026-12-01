@@ -99,9 +99,9 @@ fn spinner_cycles() {
     );
     assert_eq!(status_glyph("Running", 0), '⠋');
     assert_eq!(status_glyph("Running", 99), spinner_frame(99));
-    assert_eq!(status_glyph("Stopped", 99), '●');
-    assert_eq!(status_glyph("Exited (0)", 99), '●');
-    assert_eq!(status_glyph("Error: boom", 99), '●');
+    assert_eq!(status_glyph("Stopped", 99), '○');
+    assert_eq!(status_glyph("Exited (0)", 99), '○');
+    assert_eq!(status_glyph("Error: boom", 99), '✖');
 }
 #[test]
 fn agent_phase_badge_and_pane_display() {
@@ -139,7 +139,7 @@ fn agent_phase_badge_and_pane_display() {
     assert_eq!(text, "⠋ 10s");
 
     let (text, _) = pane_status_display("Stopped", None, 0, Kind::Agent, None);
-    assert_eq!(text, "● Stopped");
+    assert_eq!(text, "○ Stopped");
 }
 #[test]
 fn pane_title_name_prefers_service_command() {
@@ -223,18 +223,18 @@ fn fixed_rect_fits_short_terminals() {
     // Clamped, never larger than the screen.
     let r = fixed_rect(66, 18, Rect::new(0, 0, 40, 10));
     assert_eq!((r.width, r.height), (40, 10));
-    // Every help row fits the popup interior on a 24-line terminal,
-    // and no row is wider than the popup (66 columns less the border).
-    assert!(help_lines().len() as u16 + 2 <= 24);
+    // Help popup is now scrollable and includes section headers.
     for l in help_lines() {
         let (key, desc) = split_help_line(l);
-        // The key column is padded to 13 (draw_help), and must not overflow it.
-        assert!(key.len() <= 13, "help key too wide: {l}");
-        assert!(
-            13 + 2 + desc.chars().count() <= 64,
-            "help row too wide: {l}"
-        );
-        assert!(!desc.is_empty(), "help row has no key column: {l}");
+        if desc.is_empty() {
+            assert!(key.len() <= 30, "help header too wide: {l}");
+        } else {
+            assert!(key.len() <= 13, "help key too wide: {l}");
+            assert!(
+                13 + 2 + desc.chars().count() <= 64,
+                "help row too wide: {l}"
+            );
+        }
     }
 }
 #[test]
@@ -384,10 +384,10 @@ fn fitted_hints_compact_on_narrow() {
     assert!(!narrow.contains("? help"), "narrow bar drops the rest");
     let add: String = text(vec![Line::from(fitted_hints(Mode::Add, 40))]);
     assert!(add.contains("Enter save") && !add.contains("Space"));
-    let focus: String = text(vec![Line::from(fitted_hints(Mode::Focus, 10))]);
+    let focus: String = text(vec![Line::from(fitted_hints(Mode::Focus, 14))]);
     assert!(
-        focus.contains("go to the session"),
-        "short modes never compact"
+        focus.contains("Ctrl+Q manager") && !focus.contains("go to the session"),
+        "focus mode compacts cleanly: {focus}"
     );
     let help: String = text(vec![Line::from(fitted_hints(Mode::Help, 40))]);
     assert!(help.contains("closes"), "help hints show in help mode");
@@ -658,8 +658,8 @@ fn pane_status_text_shows_state() {
         pane_status_text("Running", None, 3),
         format!("{} Running", spinner_frame(3))
     );
-    assert_eq!(pane_status_text("Stopped", None, 9), "● Stopped");
-    assert_eq!(pane_status_text("Exited (1)", None, 9), "● Exited (1)");
+    assert_eq!(pane_status_text("Stopped", None, 9), "○ Stopped");
+    assert_eq!(pane_status_text("Exited (1)", None, 9), "✖ Exited (1)");
 }
 #[test]
 fn messages_expire_and_problems_linger_longer() {
@@ -711,9 +711,9 @@ fn context_menu_offers_start_for_stopped() {
     let running = context_menu_items(true);
     let keys = |items: &[(char, &str)]| items.iter().map(|(k, _)| *k).collect::<String>();
     // Session first, then configuration, then history/organizing, remove last.
-    assert_eq!(keys(&running), "fmrseOEKTRhuWd");
+    assert_eq!(keys(&running), "omrseOEKTRhuWd");
     let stopped = context_menu_items(false);
-    assert_eq!(keys(&stopped), "feOEKTRhuWd");
+    assert_eq!(keys(&stopped), "oeOEKTRhuWd");
     assert!(stopped[0].1.contains("Start"));
     assert!(!stopped
         .iter()
@@ -724,7 +724,7 @@ fn context_menu_offers_start_for_stopped() {
     );
     // Services get the auto-restart toggle just before Remove; agents never.
     let svc_running = context_menu_items_for(true, Kind::Service, false);
-    assert_eq!(keys(&svc_running), "fmrseOEKTRhuWAd");
+    assert_eq!(keys(&svc_running), "omrseOEKTRhuWAd");
     assert_eq!(svc_running[13], ('A', "Enable auto-restart"));
     let svc_on = context_menu_items_for(false, Kind::Service, true);
     assert!(svc_on.contains(&('A', "Disable auto-restart")));
@@ -776,9 +776,11 @@ fn context_menu_lines_match_click_mapping() {
         );
     }
     let hl = context_menu_lines_at("web", true, Some(2));
-    assert_eq!(
-        hl[3].spans[0].style.bg,
-        Some(ratatui::style::Color::Cyan),
+    assert!(
+        hl[3].spans[0]
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::REVERSED),
         "selected context menu row should be highlighted"
     );
 }

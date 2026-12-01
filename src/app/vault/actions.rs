@@ -237,9 +237,88 @@ impl App {
 
     /// Handle paste into the active vault editor, if one is open.
     pub(crate) fn paste_vault_modal(&mut self, data: &str) -> bool {
-        self.vault_modal
-            .as_mut()
-            .is_some_and(|m| m.paste_into_editor(data))
+        let Some(m) = self.vault_modal.as_mut() else {
+            return false;
+        };
+        if m.filtering {
+            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                m.filter.insert(ch);
+            }
+            m.sel = 0;
+            return true;
+        }
+        m.paste_into_editor(data)
+    }
+
+    pub(crate) fn vault_filtered_indices(&self, modal: &VaultModal) -> Vec<usize> {
+        let len = self.vault_len(&modal.kind);
+        let q = modal.filter.as_str().trim().to_lowercase();
+        if q.is_empty() {
+            return (0..len).collect();
+        }
+        (0..len)
+            .filter(|&i| {
+                self.vault_entry_name(&modal.kind, i)
+                    .is_some_and(|n| n.to_lowercase().contains(&q))
+            })
+            .collect()
+    }
+
+    fn switch_vault_tab(&mut self, modal: VaultModal, forward: bool) {
+        if modal.target == VaultTarget::AddForm {
+            match &modal.kind {
+                VaultKindState::Env { .. } => self.add.env = modal.picked,
+                VaultKindState::Skill { .. } => self.add.skills = modal.picked,
+                VaultKindState::Tool { .. } => self.add.tools = modal.picked,
+                VaultKindState::Ref { .. } => self.add.refs = modal.picked,
+                _ => {}
+            }
+            let cur = match &modal.kind {
+                VaultKindState::Env { .. } => 0,
+                VaultKindState::Skill { .. } => 1,
+                VaultKindState::Tool { .. } => 2,
+                VaultKindState::Ref { .. } => 3,
+                _ => 0,
+            };
+            let next = if forward {
+                (cur + 1) % 4
+            } else {
+                (cur + 3) % 4
+            };
+            match next {
+                0 => self.open_env_modal(VaultTarget::AddForm),
+                1 => self.open_skill_modal(VaultTarget::AddForm),
+                2 => self.open_tool_modal(VaultTarget::AddForm),
+                _ => self.open_ref_modal(VaultTarget::AddForm),
+            }
+            return;
+        }
+        let target = if matches!(modal.kind, VaultKindState::Server { .. }) {
+            self.selected_vault_target()
+        } else {
+            modal.target
+        };
+        let cur = match &modal.kind {
+            VaultKindState::Env { .. } => 0,
+            VaultKindState::Skill { .. } => 1,
+            VaultKindState::Tool { .. } => 2,
+            VaultKindState::Ref { .. } => 3,
+            VaultKindState::Model { .. } => 4,
+            VaultKindState::Server { .. } => 5,
+        };
+        let next = if forward {
+            (cur + 1) % 6
+        } else {
+            (cur + 5) % 6
+        };
+        match next {
+            0 => self.open_env_modal(target),
+            1 => self.open_skill_modal(target),
+            2 => self.open_tool_modal(target),
+            3 => self.open_ref_modal(target),
+            4 => self.open_model_modal(target),
+            _ => self.open_server_modal(),
+        }
     }
 
     /// Move selection up/down on mouse wheel when the vault modal is open.
@@ -247,7 +326,11 @@ impl App {
         let Some(mut modal) = self.vault_modal.take() else {
             return;
         };
-        let len = self.vault_len(&modal.kind);
+        if modal.has_editor() {
+            self.vault_modal = Some(modal);
+            return;
+        }
+        let len = self.vault_filtered_indices(&modal).len();
         modal.confirm_delete = None;
         modal.sel = step_modal_sel(modal.sel, len, up);
         self.vault_modal = Some(modal);
@@ -268,7 +351,8 @@ impl App {
                 return;
             }
         }
-        let len = self.vault_len(&modal.kind);
+        let indices = self.vault_filtered_indices(&modal);
+        let len = indices.len();
         let editor_h = if modal.has_editor() {
             modal.editor_rows()
         } else {
@@ -277,21 +361,29 @@ impl App {
         let popup = vault_popup(area.into());
         let at = ratatui::layout::Position::new(m.column, m.row);
         if !popup.contains(at) {
+            if modal.has_editor() {
+                // Do not discard unsaved editor input on an accidental outside click.
+                self.vault_modal = Some(modal);
+            }
             return;
         }
         let list = vault_list_rect(popup, editor_h);
-        if list.contains(at) {
+        if list.contains(at) && !modal.has_editor() {
             let i = modal.top.get() + usize::from(m.row - list.y);
-            if i == len && !modal.has_editor() {
+            if i == len {
                 modal.confirm_delete = None;
                 modal.sel = i;
                 modal.open_blank_editor();
             } else if i < len {
                 modal.confirm_delete = None;
                 modal.sel = i;
-                if modal.target != VaultTarget::VaultOnly && !modal.has_editor() {
-                    if let Some(name) = self.vault_entry_name(&modal.kind, i) {
-                        self.toggle_pick(&mut modal, name);
+                // Only toggle the checkbox when clicking the `[x]`/`[ ]` columns;
+                // clicking the row body selects it for editing/deleting/testing.
+                if modal.target != VaultTarget::VaultOnly && m.column < list.x + 4 {
+                    if let Some(real_i) = indices.get(i).copied() {
+                        if let Some(name) = self.vault_entry_name(&modal.kind, real_i) {
+                            self.toggle_pick(&mut modal, name);
+                        }
                     }
                 }
             }
@@ -349,21 +441,79 @@ impl App {
             return true;
         }
 
+        if modal.filtering {
+            match k.code {
+                KeyCode::Esc => {
+                    modal.filter.clear();
+                    modal.filtering = false;
+                    modal.sel = 0;
+                }
+                KeyCode::Enter => {
+                    modal.filtering = false;
+                }
+                _ => {
+                    if modal.filter.edit_key(k) == Some(true) {
+                        modal.sel = 0;
+                    }
+                }
+            }
+            return true;
+        }
+
         let kh = hotkey_event(k);
-        let len = self.vault_len(&modal.kind);
+        let indices = self.vault_filtered_indices(modal);
+        let len = indices.len();
+        let real_sel = indices.get(modal.sel).copied();
         let can_pick = modal.target != VaultTarget::VaultOnly;
         match kh.code {
+            KeyCode::Esc if !modal.filter.is_empty() => {
+                modal.filter.clear();
+                modal.sel = 0;
+            }
             KeyCode::Esc => return false,
             KeyCode::Char(c) if c == modal.close_hotkey() => return false,
+            KeyCode::Tab => {
+                let owned = std::mem::replace(
+                    modal,
+                    VaultModal::new(
+                        VaultTarget::VaultOnly,
+                        BTreeSet::new(),
+                        VaultKindState::Server { editor: None },
+                    ),
+                );
+                self.switch_vault_tab(owned, true);
+                return false;
+            }
+            KeyCode::BackTab => {
+                let owned = std::mem::replace(
+                    modal,
+                    VaultModal::new(
+                        VaultTarget::VaultOnly,
+                        BTreeSet::new(),
+                        VaultKindState::Server { editor: None },
+                    ),
+                );
+                self.switch_vault_tab(owned, false);
+                return false;
+            }
+            KeyCode::Char('/') => {
+                modal.filtering = true;
+            }
             // Rows are the vault items followed by "+ New <noun>..." at index `len`.
             KeyCode::Up | KeyCode::Char('k') => modal.sel = (modal.sel + len) % (len + 1),
             KeyCode::Down | KeyCode::Char('j') => modal.sel = (modal.sel + 1) % (len + 1),
+            KeyCode::PageDown => modal.sel = (modal.sel + 8).min(len),
+            KeyCode::PageUp => modal.sel = modal.sel.saturating_sub(8),
+            KeyCode::Home => modal.sel = 0,
+            KeyCode::End => modal.sel = len,
             KeyCode::Enter | KeyCode::Char(' ') if modal.sel >= len => {
                 modal.open_blank_editor();
             }
             KeyCode::Char(' ') if can_pick && len > 0 => {
-                if let Some(name) = self.vault_entry_name(&modal.kind, modal.sel) {
-                    self.toggle_pick(modal, name);
+                if let Some(ri) = real_sel {
+                    if let Some(name) = self.vault_entry_name(&modal.kind, ri) {
+                        self.toggle_pick(modal, name);
+                    }
                 }
             }
             KeyCode::Char('A') if can_pick && len > 0 && !modal.is_model() => {
@@ -378,7 +528,10 @@ impl App {
                 }
             }
             KeyCode::Char('t') if modal.is_model() && len > 0 => {
-                if let Some(m) = self.models_vault.models.get(modal.sel).cloned() {
+                if let Some(m) = real_sel
+                    .and_then(|ri| self.models_vault.models.get(ri))
+                    .cloned()
+                {
                     self.message = (format!("Testing model {}...", m.name), Notice::Info);
                     let tx = self.model_tx.clone();
                     std::thread::spawn(move || {
@@ -387,10 +540,16 @@ impl App {
                 }
             }
             KeyCode::Char('a' | 'n') => modal.open_blank_editor(),
-            KeyCode::Char('e') if len > 0 => self.open_edit_in_vault(modal),
+            KeyCode::Char('e') if len > 0 => {
+                if let Some(ri) = real_sel {
+                    self.open_edit_in_vault(modal, ri);
+                }
+            }
             KeyCode::Char('d') | KeyCode::Delete if len > 0 => {
-                if let Some(name) = self.vault_entry_name(&modal.kind, modal.sel) {
-                    modal.confirm_delete = Some(name);
+                if let Some(ri) = real_sel {
+                    if let Some(name) = self.vault_entry_name(&modal.kind, ri) {
+                        modal.confirm_delete = Some(name);
+                    }
                 }
             }
             KeyCode::Enter => return self.commit_vault_modal(modal),
@@ -494,10 +653,10 @@ impl App {
         }
     }
 
-    fn open_edit_in_vault(&self, modal: &mut VaultModal) {
+    fn open_edit_in_vault(&self, modal: &mut VaultModal, sel_idx: usize) {
         match &mut modal.kind {
             VaultKindState::Env { editor, .. } => {
-                if let Some(entry) = self.env_vault.vars.get(modal.sel) {
+                if let Some(entry) = self.env_vault.vars.get(sel_idx) {
                     let mut key_in = LineInput::new();
                     key_in.set(&entry.key);
                     let mut val_in = LineInput::new();
@@ -512,7 +671,7 @@ impl App {
                 }
             }
             VaultKindState::Skill { editor, .. } => {
-                if let Some(entry) = self.skills_vault.skills.get(modal.sel) {
+                if let Some(entry) = self.skills_vault.skills.get(sel_idx) {
                     let mut name_in = LineInput::new();
                     name_in.set(&entry.name);
                     let mut desc_in = LineInput::new();
@@ -547,7 +706,7 @@ impl App {
                 }
             }
             VaultKindState::Tool { editor, .. } => {
-                if let Some(entry) = self.tools_vault.tools.get(modal.sel) {
+                if let Some(entry) = self.tools_vault.tools.get(sel_idx) {
                     let mut name_in = LineInput::new();
                     name_in.set(&entry.name);
                     let mut cmd_in = LineInput::new();
@@ -567,7 +726,7 @@ impl App {
                 }
             }
             VaultKindState::Ref { editor, .. } => {
-                if let Some(entry) = self.refs_vault.references.get(modal.sel) {
+                if let Some(entry) = self.refs_vault.references.get(sel_idx) {
                     let mut name_in = LineInput::new();
                     name_in.set(&entry.name);
                     let mut url_in = LineInput::new();
@@ -585,7 +744,7 @@ impl App {
                 }
             }
             VaultKindState::Model { editor, .. } => {
-                if let Some(entry) = self.models_vault.models.get(modal.sel) {
+                if let Some(entry) = self.models_vault.models.get(sel_idx) {
                     let mut ed = ModelEditor::blank();
                     ed.provider = entry.provider;
                     ed.name.set(&entry.name);
@@ -598,7 +757,7 @@ impl App {
                 }
             }
             VaultKindState::Server { editor } => {
-                if let Some(entry) = self.servers_vault.vars.get(modal.sel) {
+                if let Some(entry) = self.servers_vault.vars.get(sel_idx) {
                     let mut ed = EnvEditor::blank();
                     ed.key.set(&entry.key);
                     ed.value.set(&entry.value);

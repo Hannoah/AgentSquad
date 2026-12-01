@@ -44,17 +44,24 @@ impl App {
             Mode::Help => self.key_help(k),
             Mode::Manager => self.key_manager_or_confirm(k, rows, cols),
         }
+        self.sync_selection_search();
     }
 
     /// Manager keys, or the answer to whichever confirmation is open.
     pub(super) fn key_manager_or_confirm(&mut self, k: KeyEvent, rows: u16, cols: u16) {
+        if self.gsearch.is_some() {
+            self.key_gsearch(k);
+            return;
+        }
+        if self.history.as_ref().is_some_and(|h| h.typing) {
+            self.key_history(k);
+            return;
+        }
         let k = hotkey_event(k);
         if self.context_menu.is_some() {
             self.key_context_menu(k, rows, cols);
         } else if self.history.is_some() {
             self.key_history(k);
-        } else if self.gsearch.is_some() {
-            self.key_gsearch(k);
         } else if self.git_view.is_some() {
             self.key_git_view(k);
         } else if self.procs.is_some() {
@@ -123,6 +130,46 @@ impl App {
             KeyCode::End if shift => {
                 scroll_live_selected(&mut self.sessions, &self.order, self.selected);
                 return;
+            }
+            KeyCode::Home if shift => {
+                if let Some(&pi) = self.order.get(self.selected) {
+                    if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                        if !s.parser.screen().alternate_screen() {
+                            s.scroll_by(isize::MAX / 2);
+                        }
+                    }
+                }
+                return;
+            }
+            KeyCode::Up if shift => {
+                if let Some(&pi) = self.order.get(self.selected) {
+                    if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                        if !s.parser.screen().alternate_screen() {
+                            s.scroll_by(1);
+                        }
+                    }
+                }
+                return;
+            }
+            KeyCode::Down if shift => {
+                if let Some(&pi) = self.order.get(self.selected) {
+                    if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                        if !s.parser.screen().alternate_screen() {
+                            s.scroll_by(-1);
+                        }
+                    }
+                }
+                return;
+            }
+            KeyCode::Esc => {
+                if let Some(&pi) = self.order.get(self.selected) {
+                    if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                        if s.scroll > 0 {
+                            s.scroll_live();
+                            return;
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -385,34 +432,41 @@ impl App {
             KeyCode::Enter if self.add.field == 0 && self.add.sel.is_some() => {
                 self.pick_path(self.add.sel.unwrap_or(0));
             }
-            KeyCode::Enter | KeyCode::Char(' ') if self.add.field == 5 => {
+            KeyCode::Char(' ') if self.add.field == 5 => {
                 self.open_env_modal(VaultTarget::AddForm);
             }
-            KeyCode::Enter | KeyCode::Char(' ') if self.add.field == 6 => {
+            KeyCode::Char(' ') if self.add.field == 6 => {
                 self.open_skill_modal(VaultTarget::AddForm);
             }
-            KeyCode::Enter | KeyCode::Char(' ') if self.add.field == 7 => {
+            KeyCode::Char(' ') if self.add.field == 7 => {
                 self.open_tool_modal(VaultTarget::AddForm);
             }
-            KeyCode::Enter | KeyCode::Char(' ') if self.add.field == 8 => {
+            KeyCode::Char(' ') if self.add.field == 8 => {
                 self.open_ref_modal(VaultTarget::AddForm);
             }
-            KeyCode::Left | KeyCode::Char(' ') if self.add.field == 9 => self.cycle_server(false),
-            KeyCode::Right if self.add.field == 9 => self.cycle_server(true),
+            KeyCode::Left if self.add.field == 9 => self.cycle_server(false),
+            KeyCode::Right | KeyCode::Char(' ') if self.add.field == 9 => self.cycle_server(true),
             KeyCode::Enter if self.add.edit.is_some() => self.save_edit(),
-            KeyCode::Tab if self.add.edit.is_some() && self.add.field == 0 => self.complete_path(),
+            KeyCode::Tab if self.add.edit.is_some() && self.add.field == 0 => {
+                let before = self.add.path.as_str();
+                self.complete_path();
+                if self.add.path.as_str() == before && self.add.err.is_empty() {
+                    self.add.field = 2;
+                }
+            }
             KeyCode::Up if self.add.edit.is_some() && self.add.field == 0 => {
                 self.step_path_list(false)
             }
             KeyCode::Down if self.add.edit.is_some() && self.add.field == 0 => {
                 self.step_path_list(true)
             }
-            // Editing reaches Path, Command, Autostart, Env (.env), Skills, Tools, and Refs.
+            // Editing reaches Path, Command, Autostart, (Auto-restart for Service), Env (.env), Skills, Tools, Refs, and Server.
             KeyCode::Tab | KeyCode::Down if self.add.edit.is_some() => {
                 self.add.field = match self.add.field {
                     0 => 2,
                     2 => 3,
-                    3 => 5,
+                    3 if self.add.kind == Kind::Service => 10,
+                    3 | 10 => 5,
                     5 => 6,
                     6 => 7,
                     7 => 8,
@@ -426,7 +480,8 @@ impl App {
                     8 => 7,
                     7 => 6,
                     6 => 5,
-                    5 => 3,
+                    5 if self.add.kind == Kind::Service => 10,
+                    5 | 10 => 3,
                     3 => 2,
                     2 => 0,
                     _ => 9,
@@ -458,6 +513,8 @@ impl App {
                         Err(e) => self.add.err = e,
                         Ok(mut p) => {
                             p.autostart = self.add.autostart;
+                            p.restart_on_crash =
+                                p.kind == Kind::Service && self.add.restart_on_crash;
                             if p.kind == Kind::Agent {
                                 let under = self.add.under.as_str();
                                 let under = under.trim();
@@ -553,13 +610,26 @@ impl App {
                     }
                 }
             }
-            KeyCode::Tab if self.add.field == 0 => self.complete_path(),
+            KeyCode::Tab if self.add.field == 0 => {
+                let before = self.add.path.as_str();
+                self.complete_path();
+                if self.add.path.as_str() == before && self.add.err.is_empty() {
+                    self.add.field = next_add_field(0, self.add.kind, true);
+                }
+            }
             KeyCode::Tab if self.add.field == 4 => {
-                if let Some(next) =
-                    complete_agent_name(&self.cfg.projects, &self.add.under.as_str(), None)
-                {
-                    self.add.under.set(&next);
-                    self.add.err.clear();
+                let cur = self.add.under.as_str();
+                if cur.trim().is_empty() {
+                    self.add.field = next_add_field(4, self.add.kind, true);
+                } else if let Some(next) = complete_agent_name(&self.cfg.projects, &cur, None) {
+                    if next == cur {
+                        self.add.field = next_add_field(4, self.add.kind, true);
+                    } else {
+                        self.add.under.set(&next);
+                        self.add.err.clear();
+                    }
+                } else {
+                    self.add.field = next_add_field(4, self.add.kind, true);
                 }
             }
             KeyCode::Tab => {
@@ -590,6 +660,11 @@ impl App {
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.add.field == 3 => {
                 self.add.autostart = !self.add.autostart;
             }
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                if self.add.field == 10 && self.add.kind == Kind::Service =>
+            {
+                self.add.restart_on_crash = !self.add.restart_on_crash;
+            }
             _ => {
                 if self.add_input().and_then(|input| input.edit_key(k)) == Some(true) {
                     self.add_edited();
@@ -599,8 +674,25 @@ impl App {
     }
 
     pub(super) fn key_help(&mut self, k: KeyEvent) {
+        let max_s = help_lines().len().saturating_sub(1) as u16;
         match hotkey_event(k).code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') => self.mode = Mode::Manager,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') | KeyCode::Char('q') => {
+                self.mode = Mode::Manager;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.help_scroll = (self.help_scroll + 1).min(max_s);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.help_scroll = self.help_scroll.saturating_sub(1);
+            }
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                self.help_scroll = (self.help_scroll + 10).min(max_s);
+            }
+            KeyCode::PageUp => {
+                self.help_scroll = self.help_scroll.saturating_sub(10);
+            }
+            KeyCode::Home => self.help_scroll = 0,
+            KeyCode::End => self.help_scroll = max_s,
             _ => {}
         }
     }
@@ -631,9 +723,11 @@ impl App {
                 KeyCode::Esc => self.mgmt_sel = None,
                 // No project is highlighted, so project actions have no target.
                 KeyCode::Char(
-                    'm' | 'u' | 'o' | 'b' | 'h' | 'g' | 'e' | 'f' | 'r' | 's' | 'x' | 'd',
+                    'm' | 'u' | 'o' | 'b' | 'h' | 'g' | 'e' | 'f' | 'r' | 's' | 'x' | 'd' | 'A',
                 )
-                | KeyCode::Delete => {}
+                | KeyCode::Delete => {
+                    self.set_message("Select a project first (↑/↓).", Notice::Info);
+                }
                 // Anything else (global keys, jumps) returns to the project list.
                 _ => {
                     self.mgmt_sel = None;
@@ -721,6 +815,14 @@ impl App {
             KeyCode::Char('O') => self.open_model_modal(self.selected_vault_target()),
             KeyCode::Char('V') => self.open_server_modal(),
             KeyCode::Char('e') if !self.order.is_empty() => self.open_edit(),
+            KeyCode::Char('A') if !self.order.is_empty() => {
+                let pi = self.order[self.selected];
+                if self.cfg.projects[pi].kind == Kind::Service {
+                    self.toggle_restart_on_crash(pi);
+                } else {
+                    self.message = ("Auto-restart is for services only.".into(), Notice::Info);
+                }
+            }
             KeyCode::Char('f' | 'F') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.open_search();
             }
@@ -740,11 +842,18 @@ impl App {
                 self.message = (note.to_string(), Notice::Info);
             }
             KeyCode::Char('[' | ']' | '<' | '>') => self.toggle_sidebar(),
-            KeyCode::Char('?') => self.mode = Mode::Help,
-            // Open the update prompt on demand; it also pops up by
-            // itself whenever the manager has the keyboard.
-            KeyCode::Char('U') if self.update_offer.is_some() && !self.updating => {
-                self.confirm_update = true;
+            KeyCode::Char('?') => {
+                self.help_scroll = 0;
+                self.mode = Mode::Help;
+            }
+            KeyCode::Char('U') if !self.updating => {
+                if self.applied.is_some() {
+                    self.confirm_apply = true;
+                } else if self.update_offer.is_some() {
+                    self.confirm_update = true;
+                } else {
+                    self.message = ("Already up to date.".into(), Notice::Info);
+                }
             }
             KeyCode::Char('a') => self.open_add(),
             KeyCode::Char(c) if c.is_ascii_digit() => {
@@ -814,14 +923,23 @@ impl App {
             KeyCode::End if !self.order.is_empty() => self.selected = self.order.len() - 1,
             // With or without Shift, so the terminal's scroll keys work here too.
             KeyCode::PageUp | KeyCode::PageDown => {
-                let pages = if k.code == KeyCode::PageUp { 1 } else { -1 };
-                scroll_selected(
-                    &mut self.sessions,
-                    &self.order,
-                    self.selected,
-                    rows as usize,
-                    pages,
-                );
+                let has_session = self
+                    .order
+                    .get(self.selected)
+                    .and_then(|&pi| self.sessions.get(pi))
+                    .is_some_and(|o| o.is_some());
+                if !has_session {
+                    self.set_message("Session is not running.", Notice::Info);
+                } else {
+                    let pages = if k.code == KeyCode::PageUp { 1 } else { -1 };
+                    scroll_selected(
+                        &mut self.sessions,
+                        &self.order,
+                        self.selected,
+                        rows as usize,
+                        pages,
+                    );
+                }
             }
             KeyCode::Char('r') => {
                 if let Some(&pi) = self.order.get(self.selected) {
@@ -895,7 +1013,8 @@ fn next_add_field(cur: usize, kind: Kind, forward: bool) -> usize {
             (0, true) => 1,
             (1, true) => 2,
             (2, true) => 3,
-            (3, true) => 5,
+            (3, true) => 10,
+            (10, true) => 5,
             (5, true) => 6,
             (6, true) => 7,
             (7, true) => 8,
@@ -903,7 +1022,8 @@ fn next_add_field(cur: usize, kind: Kind, forward: bool) -> usize {
             (8, false) => 7,
             (7, false) => 6,
             (6, false) => 5,
-            (5, false) => 3,
+            (5, false) => 10,
+            (10, false) => 3,
             (3, false) => 2,
             (2, false) => 1,
             (1, false) => 0,

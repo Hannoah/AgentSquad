@@ -48,8 +48,10 @@ pub fn window_title(selected: Option<&str>, attention: usize) -> String {
 pub fn status_glyph(status: &str, tick: u64) -> char {
     if status == "Running" {
         spinner_frame(tick)
+    } else if needs_attention(status) {
+        '✖'
     } else {
-        '●'
+        '○'
     }
 }
 /// "idle 5m" for an agent that finished (or never started) and has been
@@ -113,25 +115,32 @@ const SWITCH_KEY: &str = if cfg!(target_os = "macos") {
 };
 pub fn help_lines() -> Vec<&'static str> {
     vec![
+        "Navigation",
         "Enter      open session (starts it if stopped)",
         "Click, drag  focus a project or the pane; drag copies text",
         "Right-click  quick actions menu (from a terminal too)",
         "j/k, Tab   select (Management too) / next needing attention",
         "1-9, Home/End  jump (type 2 digits past 9) / first / last",
-        "/, F, G     filter (text, is:waiting…) / find here / find all",
-        "a,E..L,O,V  add/env/skills/tools/refs/lessons/models/srv",
-        "m, w       message session / quick reply to waiting (?)",
-        "h, g       history (SITREPs, / filters) / git status & diff",
-        "b, M       brief the agent (.squad/) / memory monitor",
-        "o          order: message every agent under a commander",
-        "u, W, J    commander / worktree agent / merge it back",
-        "e, f, [/z  edit project; pin (*); collapse sidebar / zoom",
-        "s, r, d/Del  stop / restart session / remove (confirm)",
-        "S, U       start all stopped / install a found update",
-        "t          attention sort: waiting and finished first",
-        ":          command palette: run any action by name",
         "PgUp/PgDn  scroll history (Shift+ inside a terminal)",
+        "Sessions",
+        "a, e, f    add / edit project / pin (*)",
+        "m, w       message session / quick reply to waiting (?)",
+        "s, r, d/Del  stop / restart session / remove (confirm)",
+        "S, t, [/z  start all / attention sort / collapse / zoom",
+        "Agents & Worktrees",
+        "u, o, b    commander / order all / brief (.squad/)",
+        "W, J       new worktree agent / merge worktree back",
+        "Vaults & Management",
+        "E/K/T/R    env / skills / tools / references",
+        "O, V, M, L  LLM models / servers / memory monitor / lessons",
+        "Search & Views",
+        "/, F/Ctrl+F  filter (text, is:waiting…) / find in session",
+        "F3/⇧F3, G  step find matches / find in all sessions",
+        "h, g       history (SITREPs, / filters) / git status & diff",
+        ":, U       command palette / install found update",
+        "Terminal Mode",
         "Ctrl+Q     terminal back to manager (or middle-click)",
+        "Shift+End  return to live output (Shift+Home/↑/↓ scroll)",
         #[cfg(target_os = "macos")]
         "Opt+1-9    switch project from inside a terminal",
         #[cfg(not(target_os = "macos"))]
@@ -191,7 +200,7 @@ pub fn mode_chip(m: Mode) -> (&'static str, Style) {
         Mode::Focus => (" FOCUS ", Color::Black, Color::Green),
         Mode::Send => (" SEND ", Color::Black, Color::Yellow),
         Mode::Filter => (" FILTER ", Color::Black, Color::Magenta),
-        Mode::Search => (" SEARCH ", Color::Black, Color::Yellow),
+        Mode::Search => (" SEARCH ", Color::Black, Color::LightCyan),
         Mode::Add => (" ADD ", Color::White, Color::Blue),
         Mode::Help => (" HELP ", Color::Black, Color::Gray),
     };
@@ -271,6 +280,8 @@ pub fn priority_hint_parts(m: Mode) -> &'static [(&'static str, &'static str)] {
             ("Tab", "complete"),
             ("↑↓", "pick"),
         ],
+        Mode::Focus => &[("Ctrl+Q", "manager"), (SWITCH_KEY, "switch")],
+        Mode::Help => &[("?/Esc", "closes")],
         _ => &[],
     }
 }
@@ -279,7 +290,9 @@ pub fn hint_text_len(parts: &[(&str, &str)]) -> usize {
     parts
         .iter()
         .map(|(k, d)| {
-            k.chars().count() + d.chars().count() + usize::from(!k.is_empty() && !d.is_empty())
+            crate::config::width(k)
+                + crate::config::width(d)
+                + usize::from(!k.is_empty() && !d.is_empty())
         })
         .sum::<usize>()
         + 3 * parts.len().saturating_sub(1)
@@ -354,8 +367,9 @@ pub fn hints_that_fit<'a, 'b>(
     let mut take = 0usize;
     let mut len = 0usize;
     for (i, (k, d)) in parts.iter().enumerate() {
-        let part =
-            k.chars().count() + d.chars().count() + usize::from(!k.is_empty() && !d.is_empty());
+        let part = crate::config::width(k)
+            + crate::config::width(d)
+            + usize::from(!k.is_empty() && !d.is_empty());
         let add = part + if i == 0 { 0 } else { 3 };
         if len + add > width {
             break;
@@ -532,13 +546,13 @@ fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
     // the manager's where it has one (m, r, s, e, h, u, d, E/K/T/R/O).
     let mut items = if running {
         vec![
-            ('f', "Focus terminal"),
+            ('o', "Focus terminal"),
             ('m', "Send message…"),
             ('r', "Restart session…"),
             ('s', "Stop session…"),
         ]
     } else {
-        vec![('f', "Start and focus")]
+        vec![('o', "Start and focus")]
     };
     items.extend([
         ('e', "Edit project…"),
@@ -548,7 +562,7 @@ fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
         ('T', "Tools…"),
         ('R', "References…"),
         ('h', "History"),
-        ('u', "Set superior…"),
+        ('u', "Set commander…"),
         ('W', "New worktree agent…"),
     ]);
     items
@@ -589,10 +603,7 @@ pub fn context_menu_lines_at_for(
     for (i, (key, label)) in items.iter().enumerate() {
         let on = sel == Some(i);
         let row_style = if on {
-            Style::default()
-                .bg(Color::Cyan)
-                .fg(Color::Black)
-                .add_modifier(ratatui::style::Modifier::BOLD)
+            selected_row_style()
         } else {
             Style::default()
         };
@@ -775,7 +786,13 @@ pub fn procs_popup(area: ratatui::layout::Rect) -> ratatui::layout::Rect {
 pub fn procs_list_rect(popup: ratatui::layout::Rect) -> ratatui::layout::Rect {
     let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
     let header_h: u16 = u16::from(inner.height >= 4);
-    let detail_h: u16 = if inner.height >= 12 { 5 } else { 0 };
+    let detail_h: u16 = if inner.height >= 12 {
+        5
+    } else if inner.height >= 8 {
+        2
+    } else {
+        0
+    };
     let h = inner
         .height
         .saturating_sub(header_h + detail_h + 1)
@@ -842,12 +859,35 @@ pub fn quick_reply_popup(area: ratatui::layout::Rect, tail_len: usize) -> ratatu
     fixed_rect(w, h, area)
 }
 
+pub const QUICK_REPLY_BUTTONS_COMPACT: [(&str, char); 7] = [
+    ("[↵] OK", '\r'),
+    ("[y]", 'y'),
+    ("[n]", 'n'),
+    ("[1]", '1'),
+    ("[2]", '2'),
+    ("[3]", '3'),
+    ("[t] Type", 't'),
+];
+
+pub fn quick_reply_buttons_for(width: u16) -> &'static [(&'static str, char); 7] {
+    if width < 64 {
+        &QUICK_REPLY_BUTTONS_COMPACT
+    } else {
+        &QUICK_REPLY_BUTTONS
+    }
+}
+
 pub fn quick_reply_button_line() -> Line<'static> {
+    quick_reply_button_line_for(u16::MAX)
+}
+
+pub fn quick_reply_button_line_for(width: u16) -> Line<'static> {
     use ratatui::style::Modifier;
+    let gap = if width < 64 { " " } else { "  " };
     let mut spans = Vec::new();
-    for (i, &(label, key)) in QUICK_REPLY_BUTTONS.iter().enumerate() {
+    for (i, &(label, key)) in quick_reply_buttons_for(width).iter().enumerate() {
         if i > 0 {
-            spans.push(Span::raw("  "));
+            spans.push(Span::raw(gap));
         }
         let color = match key {
             '\r' | 'y' => Color::Green,
@@ -868,13 +908,14 @@ pub fn quick_reply_button_hit(popup: ratatui::layout::Rect, col: u16, row: u16) 
     if inner.height < 3 || row != inner.bottom().saturating_sub(2) {
         return None;
     }
+    let gap: u16 = if inner.width < 64 { 1 } else { 2 };
     let mut x = inner.x;
-    for &(label, key) in &QUICK_REPLY_BUTTONS {
-        let w = label.chars().count() as u16;
+    for &(label, key) in quick_reply_buttons_for(inner.width) {
+        let w = crate::config::width(label) as u16;
         if col >= x && col < x + w {
             return Some(key);
         }
-        x = x.saturating_add(w + 2);
+        x = x.saturating_add(w + gap);
     }
     None
 }
@@ -1074,9 +1115,9 @@ pub fn fleet_summary(running: usize, total: usize) -> String {
 /// Width of the right-hand fleet summary so the layout reserves enough
 /// room for the failure alert instead of clipping it.
 pub fn summary_width(running: usize, total: usize, failed: usize) -> u16 {
-    let mut w = fleet_summary(running, total).chars().count();
+    let mut w = crate::config::width(&fleet_summary(running, total));
     if failed > 0 {
-        w += format!(" ✖ {failed}").chars().count();
+        w += crate::config::width(&format!(" ✖ {failed}"));
     }
     (w + 1) as u16
 }
@@ -1223,12 +1264,13 @@ pub fn group_header(title: &str, kind: Kind, up: usize, total: usize) -> Line<'s
     ])
 }
 
-/// Compact group header for the collapsed mini-sidebar (`A 1/2`, `S 0/1`).
+/// Compact group header for the collapsed mini-sidebar (`A 1/2`, `A10/12`).
 pub fn compact_group_header(kind: Kind, up: usize, total: usize) -> Line<'static> {
     let tag = match kind {
         Kind::Agent => "A",
         Kind::Service => "S",
     };
+    let sep = if up >= 10 || total >= 10 { "" } else { " " };
     Line::from(vec![
         Span::styled(
             tag.to_string(),
@@ -1237,7 +1279,7 @@ pub fn compact_group_header(kind: Kind, up: usize, total: usize) -> Line<'static
                 .add_modifier(ratatui::style::Modifier::BOLD),
         ),
         Span::styled(
-            format!(" {up}/{total}"),
+            format!("{sep}{up}/{total}"),
             Style::default().add_modifier(ratatui::style::Modifier::DIM),
         ),
     ])

@@ -14,7 +14,18 @@ impl App {
         } else {
             format!("{} changed", g.files.len())
         };
-        let block = Block::default()
+        let (left_col, right_col) = history_cols(popup);
+        g.wrap_w.set(right_col.width.saturating_sub(1));
+        let scroll = g.scroll.min(g.max_scroll());
+        let line_count = g.rows();
+        let pct_note = (line_count > usize::from(right_col.height)).then(|| {
+            let max_s = g.max_scroll().max(1);
+            let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
+            format!(" {pct}% ")
+        });
+        let left_pos = (g.files.len() > usize::from(left_col.height))
+            .then(|| format!(" {}/{} ", g.sel + 1, g.files.len()));
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(Line::from(vec![
@@ -48,12 +59,25 @@ impl App {
                         ("Tab", "project"),
                         ("Esc", "closes"),
                     ],
-                    usize::from(popup.width.saturating_sub(4)),
+                    usize::from(popup.width.saturating_sub(16)),
                 )
                 .right_aligned(),
             );
+        if let Some(note) = left_pos.as_ref().or(pct_note.as_ref()) {
+            let mut left_foot = String::new();
+            if let Some(lp) = &left_pos {
+                left_foot.push_str(lp);
+            }
+            if let Some(p) = &pct_note {
+                left_foot.push_str(p);
+            }
+            let _ = note;
+            block = block.title_bottom(Line::from(Span::styled(
+                left_foot,
+                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+            )));
+        }
         f.render_widget(block, popup);
-        let (left_col, right_col) = history_cols(popup);
         let rows = usize::from(left_col.height).max(1);
         let start = keep_visible(g.top.get(), g.sel, rows);
         g.top.set(start);
@@ -111,21 +135,7 @@ impl App {
                 .collect()
         };
         f.render_widget(Paragraph::new(list), left_col);
-        g.wrap_w.set(right_col.width.saturating_sub(1));
-        let scroll = g.scroll.min(g.max_scroll());
-        let line_count = g.rows();
-        let mut right_block = Block::default().borders(Borders::LEFT);
-        if line_count > usize::from(right_col.height) {
-            let max_s = g.max_scroll().max(1);
-            let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
-            right_block = right_block.title_bottom(
-                Line::from(Span::styled(
-                    format!(" {pct}% "),
-                    Style::default().add_modifier(ratatui::style::Modifier::DIM),
-                ))
-                .right_aligned(),
-            );
-        }
+        let right_block = Block::default().borders(Borders::LEFT);
         f.render_widget(
             Paragraph::new(git_diff_lines(&g.diff))
                 .wrap(ratatui::widgets::Wrap { trim: false })
@@ -134,7 +144,12 @@ impl App {
             right_col,
         );
         if line_count > usize::from(right_col.height) {
-            scrollbar(f, popup, line_count, usize::from(scroll));
+            scrollbar(
+                f,
+                popup,
+                usize::from(g.max_scroll()).saturating_add(1),
+                usize::from(scroll),
+            );
         }
     }
 
@@ -148,15 +163,16 @@ impl App {
         let popup = gsearch_popup(f.area(), shown.max(1));
         f.render_widget(ratatui::widgets::Clear, popup);
         let total: usize = g.hits.iter().map(|h| h.count).sum();
-        let title = if g.query.is_empty() {
+        let q_str = g.query.as_str();
+        let title = if q_str.is_empty() {
             " Find in all sessions ".to_string()
         } else {
-            format!(" Find: {} ({} hits) ", fit(&g.query, 24), total)
+            format!(" Find in all sessions ({total} hits) ")
         };
-        let footer_hints: &[(&str, &str)] = if g.query.is_empty() {
+        let footer_hints: &[(&str, &str)] = if q_str.is_empty() {
             &[("", "type to search"), ("Esc", "closes")]
         } else {
-            &[("↑↓/j/k", "pick"), ("Enter", "jump"), ("Esc", "closes")]
+            &[("↑↓", "pick"), ("Enter", "jump"), ("Esc", "closes")]
         };
         let block = Block::default()
             .borders(Borders::ALL)
@@ -174,8 +190,23 @@ impl App {
         let inner = block.inner(popup);
         f.render_widget(block, popup);
         let inner_w = usize::from(inner.width);
-        let mut lines: Vec<Line> = Vec::new();
-        if g.query.is_empty() {
+        let (left, cur, right) = g.query.render_parts();
+        let (left, cur, right) = input_window(&left, cur, &right, inner_w.saturating_sub(3));
+        let mut lines: Vec<Line> = vec![Line::from(vec![
+            Span::styled(
+                "> ",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            Span::raw(left),
+            Span::styled(
+                cur.to_string(),
+                Style::default().bg(Color::White).fg(Color::Black),
+            ),
+            Span::raw(right),
+        ])];
+        if q_str.is_empty() {
             lines.push(Line::from(Span::styled(
                 "Every session's scrollback is searched as you type.",
                 Style::default().add_modifier(ratatui::style::Modifier::DIM),
@@ -186,7 +217,8 @@ impl App {
                 Style::default().fg(Color::Yellow),
             )));
         }
-        for (i, hit) in g.hits.iter().take(10).enumerate() {
+        let top = g.top.min(g.hits.len().saturating_sub(1));
+        for (i, hit) in g.hits.iter().enumerate().skip(top).take(10) {
             let name = self
                 .cfg
                 .projects
@@ -215,11 +247,19 @@ impl App {
         }
         if g.hits.len() > 10 {
             lines.push(Line::from(Span::styled(
-                format!("…and {} more sessions", g.hits.len() - 10),
+                format!(
+                    "…{}-{} of {} sessions",
+                    top + 1,
+                    (top + 10).min(g.hits.len()),
+                    g.hits.len()
+                ),
                 Style::default().add_modifier(ratatui::style::Modifier::DIM),
             )));
         }
         f.render_widget(Paragraph::new(lines), inner);
+        if g.hits.len() > 10 {
+            scrollbar(f, popup, g.hits.len().saturating_sub(9), top);
+        }
     }
 
     pub(super) fn draw_quick_reply(&self, f: &mut Frame) {
@@ -268,15 +308,19 @@ impl App {
                 Constraint::Length(1),
             ])
             .split(inner);
-        let max_tail = usize::from(parts[0].height);
-        let skip = qr.tail.len().saturating_sub(max_tail);
-        let max_w = usize::from(parts[0].width);
+        let max_w = usize::from(parts[0].width).max(1);
+        let wrapped_total: usize = qr
+            .tail
+            .iter()
+            .map(|l| width(l).div_ceil(max_w).max(1))
+            .sum();
+        let tail_scroll = wrapped_total
+            .saturating_sub(usize::from(parts[0].height))
+            .min(u16::MAX as usize) as u16;
         let tail_lines: Vec<Line> = qr
             .tail
             .iter()
-            .skip(skip)
             .map(|l| {
-                let fitted = fit(l, max_w);
                 let style = if l.contains('?') || l.trim_start().starts_with('❯') {
                     Style::default()
                         .fg(Color::Yellow)
@@ -284,10 +328,15 @@ impl App {
                 } else {
                     Style::default()
                 };
-                Line::from(Span::styled(fitted, style))
+                Line::from(Span::styled(sanitize_chrome_line(l), style))
             })
             .collect();
-        f.render_widget(Paragraph::new(tail_lines), parts[0]);
+        f.render_widget(
+            Paragraph::new(tail_lines)
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .scroll((tail_scroll, 0)),
+            parts[0],
+        );
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 "─".repeat(usize::from(parts[1].width)),
@@ -311,7 +360,10 @@ impl App {
                 parts[3],
             );
         } else {
-            f.render_widget(Paragraph::new(quick_reply_button_line()), parts[2]);
+            f.render_widget(
+                Paragraph::new(quick_reply_button_line_for(parts[2].width)),
+                parts[2],
+            );
             let mut hints = vec![("o", "focus"), ("c", "cancel"), ("Esc", "closes")];
             if waiting.len() > 1 {
                 hints.insert(0, ("Tab", "next"));
@@ -342,7 +394,7 @@ impl App {
                 sanitize_chrome_line(&h.project),
                 h.view.len(),
                 h.items.len(),
-                h.query
+                h.query.as_str()
             )
         };
         let footer_hints: &[(&str, &str)] = if h.typing {
@@ -359,7 +411,18 @@ impl App {
                 ("Esc", "closes"),
             ]
         };
-        let block = Block::default()
+        let (left_col, right_col) = history_cols(popup);
+        h.wrap_w.set(right_col.width.saturating_sub(1)); // less the left border
+        let scroll = h.scroll.min(h.max_scroll());
+        let line_count = h.rows();
+        let pct_note = (line_count > usize::from(right_col.height)).then(|| {
+            let max_s = h.max_scroll().max(1);
+            let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
+            format!(" {pct}% ")
+        });
+        let left_pos = (h.view.len() > usize::from(left_col.height))
+            .then(|| format!(" {}/{} ", h.sel + 1, h.view.len()));
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(Line::from(Span::styled(
@@ -369,11 +432,23 @@ impl App {
                     .add_modifier(ratatui::style::Modifier::BOLD),
             )))
             .title_bottom(
-                popup_footer_line(footer_hints, usize::from(popup.width.saturating_sub(4)))
+                popup_footer_line(footer_hints, usize::from(popup.width.saturating_sub(16)))
                     .right_aligned(),
             );
+        if left_pos.is_some() || pct_note.is_some() {
+            let mut left_foot = String::new();
+            if let Some(lp) = &left_pos {
+                left_foot.push_str(lp);
+            }
+            if let Some(p) = &pct_note {
+                left_foot.push_str(p);
+            }
+            block = block.title_bottom(Line::from(Span::styled(
+                left_foot,
+                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+            )));
+        }
         f.render_widget(block, popup);
-        let (left_col, right_col) = history_cols(popup);
         let rows = usize::from(left_col.height).max(1);
         let start = keep_visible(h.top.get(), h.sel, rows);
         h.top.set(start);
@@ -408,21 +483,7 @@ impl App {
             })
             .collect();
         f.render_widget(Paragraph::new(list), left_col);
-        h.wrap_w.set(right_col.width.saturating_sub(1)); // less the left border
-        let scroll = h.scroll.min(h.max_scroll());
-        let line_count = h.rows();
-        let mut right_block = Block::default().borders(Borders::LEFT);
-        if line_count > usize::from(right_col.height) {
-            let max_s = h.max_scroll().max(1);
-            let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
-            right_block = right_block.title_bottom(
-                Line::from(Span::styled(
-                    format!(" {pct}% "),
-                    Style::default().add_modifier(ratatui::style::Modifier::DIM),
-                ))
-                .right_aligned(),
-            );
-        }
+        let right_block = Block::default().borders(Borders::LEFT);
         f.render_widget(
             Paragraph::new(h.text.as_str())
                 .wrap(ratatui::widgets::Wrap { trim: false })
@@ -431,7 +492,12 @@ impl App {
             right_col,
         );
         if line_count > usize::from(right_col.height) {
-            scrollbar(f, popup, line_count, usize::from(scroll));
+            scrollbar(
+                f,
+                popup,
+                usize::from(h.max_scroll()).saturating_add(1),
+                usize::from(scroll),
+            );
         }
     }
 
@@ -471,7 +537,13 @@ impl App {
         let header_h: u16 = u16::from(inner.height >= 4);
         // Detail box for the picked process, then the footer row that carries
         // the kill question so it never hides in the list.
-        let detail_h: u16 = if inner.height >= 12 { 5 } else { 0 };
+        let detail_h: u16 = if inner.height >= 12 {
+            5
+        } else if inner.height >= 8 {
+            2
+        } else {
+            0
+        };
         let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -549,19 +621,26 @@ impl App {
                 Some((pid, Some(c))) if *pid == it.pid => sanitize_chrome_line(c),
                 _ => "(command line unavailable)".to_string(),
             };
-            let text = vec![
-                Line::from(format!(
-                    "{} · PID {} · parent {parent}",
-                    sanitize_chrome_line(&it.name),
-                    it.pid
-                )),
-                Line::from(format!(
-                    "RAM {} · CPU time {} · {owner}",
-                    mem_label(it.mem),
-                    uptime_label(it.cpu_secs)
-                )),
-                Line::from(Span::styled(cmd, Style::default().fg(Color::DarkGray))),
-            ];
+            let text = if detail_h == 2 {
+                vec![Line::from(Span::styled(
+                    fit(&format!("{owner} · {cmd}"), usize::from(parts[2].width)),
+                    Style::default().fg(Color::DarkGray),
+                ))]
+            } else {
+                vec![
+                    Line::from(format!(
+                        "{} · PID {} · parent {parent}",
+                        sanitize_chrome_line(&it.name),
+                        it.pid
+                    )),
+                    Line::from(format!(
+                        "RAM {} · CPU time {} · {owner}",
+                        mem_label(it.mem),
+                        uptime_label(it.cpu_secs)
+                    )),
+                    Line::from(Span::styled(cmd, Style::default().fg(Color::DarkGray))),
+                ]
+            };
             f.render_widget(
                 Paragraph::new(text)
                     .wrap(ratatui::widgets::Wrap { trim: false })
@@ -572,20 +651,17 @@ impl App {
         let foot = parts[3];
         let line = match &p.confirm {
             Some(t) => {
+                let hints = [("y", "kills"), ("n / Esc", "cancels")];
+                let hint_w = hint_text_len(&hints);
+                let name_budget = usize::from(foot.width).saturating_sub(hint_w + 18).max(4);
+                let proc_name = fit(&sanitize_chrome_line(&t.name), name_budget);
                 let mut spans = vec![Span::styled(
-                    format!(
-                        "Kill {} ({}) and its children?  ",
-                        sanitize_chrome_line(&t.name),
-                        t.pid
-                    ),
+                    format!("Kill {proc_name} ({})?  ", t.pid),
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(ratatui::style::Modifier::BOLD),
                 )];
-                spans.extend(hint_spans(&[
-                    ("y / Enter", "kills"),
-                    ("n / Esc", "cancels"),
-                ]));
+                spans.extend(hint_spans(&hints));
                 Line::from(spans)
             }
             None => Line::from(Span::styled(
@@ -620,19 +696,32 @@ impl App {
             .iter()
             .map(|l| {
                 let (key, desc) = split_help_line(l);
-                Line::from(vec![
-                    Span::styled(
-                        format!("{key:<13}"),
+                if desc.is_empty() && !key.is_empty() {
+                    Line::from(Span::styled(
+                        key.to_string(),
                         Style::default()
-                            .fg(Color::Cyan)
+                            .fg(Color::Yellow)
                             .add_modifier(ratatui::style::Modifier::BOLD),
-                    ),
-                    Span::raw(format!("  {desc}")),
-                ])
+                    ))
+                } else {
+                    Line::from(vec![
+                        Span::styled(
+                            format!("{key:<13}"),
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(ratatui::style::Modifier::BOLD),
+                        ),
+                        Span::raw(format!("  {desc}")),
+                    ])
+                }
             })
             .collect();
+        let inner_h = usize::from(popup.height.saturating_sub(2)).max(1);
+        let max_scroll = lines.len().saturating_sub(inner_h);
+        let scroll = usize::from(self.help_scroll).min(max_scroll) as u16;
+        let total = lines.len();
         f.render_widget(
-            Paragraph::new(lines).block(
+            Paragraph::new(lines).scroll((scroll, 0)).block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
@@ -645,6 +734,9 @@ impl App {
             ),
             popup,
         );
+        if total > inner_h {
+            scrollbar(f, popup, max_scroll + 1, usize::from(scroll));
+        }
     }
 
     /// The confirmation popups that are open, in the order a click outside
@@ -664,8 +756,11 @@ impl App {
         if let Some(pi) = self.confirm_remove {
             v.push(("Remove project", Color::Red, {
                 let mut lines = confirm_remove_lines(&name_of(pi));
-                if self.cfg.projects.get(pi).is_some_and(|p| p.worktree) {
-                    lines[1] = Line::from("Its git worktree goes too if clean; the branch stays.");
+                if let Some(p) = self.cfg.projects.get(pi).filter(|p| p.worktree) {
+                    let wt_path = sanitize_chrome_line(&p.path.display().to_string());
+                    lines[1] = Line::from(format!(
+                        "Removes worktree {wt_path} if clean; branch stays."
+                    ));
                 }
                 lines
             }));

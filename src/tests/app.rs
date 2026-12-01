@@ -139,6 +139,11 @@ fn confirm_update_outside_click_dismisses_and_stays_closed() {
     let mut app = App::new(Config::default(), None);
     app.update_offer = Some("v9.9.9".into());
     app.pump();
+    assert!(
+        !app.confirm_update,
+        "pump must not auto-open update confirm"
+    );
+    app.on_key(key(KeyCode::Char('U')), 27, 70);
     assert!(app.confirm_update);
 
     let area = Size::new(100, 30);
@@ -444,9 +449,14 @@ fn global_search_lists_sessions_and_jumps() {
     // clicking the picked row jumps with the query loaded.
     app.on_key(key(KeyCode::Char('G')), 27, 70);
     app.gsearch = Some(GSearch {
-        query: "boom".into(),
+        query: {
+            let mut q = LineInput::new();
+            q.set("boom");
+            q
+        },
         hits: vec![GHit { pi: 0, count: 1 }, GHit { pi: 1, count: 2 }],
         sel: 0,
+        top: 0,
     });
     term.draw(|f| app.draw(f)).unwrap();
     let rendered = screen(&term);
@@ -454,12 +464,12 @@ fn global_search_lists_sessions_and_jumps() {
     assert!(rendered.contains("2 matches"), "counts show: {rendered:?}");
     let area = Size::new(100, 30);
     let pop = gsearch_popup(area.into(), 2);
-    // Second hit row is one row below the first.
+    // Row 0 (pop.y + 1) is the query input; second hit row is pop.y + 3.
     app.on_mouse(
         mouse(
             MouseEventKind::Down(MouseButton::Left),
             pop.x + 2,
-            pop.y + 2,
+            pop.y + 3,
         ),
         area,
         27,
@@ -471,7 +481,7 @@ fn global_search_lists_sessions_and_jumps() {
         mouse(
             MouseEventKind::Down(MouseButton::Left),
             pop.x + 2,
-            pop.y + 2,
+            pop.y + 3,
         ),
         area,
         27,
@@ -632,13 +642,18 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     );
     assert_eq!(empty.mode, Mode::Add);
 
-    // 2. Service Add form skips Reports-to (field 4) on Tab/Down and reaches Env (5), Skills (6), Tools (7).
+    // 2. Service Add form includes Auto-restart (10), skips Reports-to (4) on Tab/Down, and reaches Env (5), Skills (6), Tools (7).
     empty.add.kind = Kind::Service;
     empty.add.field = 3; // Autostart
     empty.on_key(key(KeyCode::Tab), 24, 54);
     assert_eq!(
+        empty.add.field, 10,
+        "Tab from Autostart on Service goes to Auto-restart"
+    );
+    empty.on_key(key(KeyCode::Tab), 24, 54);
+    assert_eq!(
         empty.add.field, 5,
-        "Tab from Autostart on Service skips Reports-to and goes to Env"
+        "Tab from Auto-restart on Service skips Reports-to and goes to Env"
     );
     empty.on_key(key(KeyCode::Tab), 24, 54);
     assert_eq!(empty.add.field, 6, "Tab from Env goes to Skills");
@@ -665,8 +680,13 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     assert_eq!(empty.add.field, 5, "BackTab from Skills goes to Env");
     empty.on_key(key(KeyCode::BackTab), 24, 54);
     assert_eq!(
+        empty.add.field, 10,
+        "BackTab from Env on Service goes to Auto-restart"
+    );
+    empty.on_key(key(KeyCode::BackTab), 24, 54);
+    assert_eq!(
         empty.add.field, 3,
-        "BackTab from Env on Service skips Reports-to to Autostart"
+        "BackTab from Auto-restart on Service skips Reports-to to Autostart"
     );
     term80.draw(|f| empty.draw(f)).unwrap();
 
@@ -763,7 +783,7 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     };
     let screen80 = buf_to_string(&term80);
     assert!(
-        screen80.contains("history 4"),
+        screen80.contains("↑4 · Shift+End"),
         "80-col split terminal shows scroll_note in bottom border:\n{screen80}"
     );
     app.zoom = true;
@@ -963,7 +983,7 @@ fn env_vault_registers_shares_and_applies_to_project_dotenv() {
     app.open_edit();
     assert!(app.add.env.contains("SHARED_API_KEY"));
     app.add.field = 5;
-    app.on_key(key(KeyCode::Enter), 27, 70);
+    app.on_key(key(KeyCode::Char(' ')), 27, 70);
     assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_env));
     assert!(app
         .vault_modal
@@ -1435,6 +1455,8 @@ fn skills_modal_asks_before_replacing_a_projects_own_skill() {
             // Opened from the project, its own `review` reads as picked.
             picked: state.vault_state.keys().cloned().collect(),
             confirm_delete: None,
+            filter: LineInput::new(),
+            filtering: false,
             kind: VaultKindState::Skill {
                 project_state: state,
                 confirm_overwrite: None,
@@ -1555,7 +1577,7 @@ fn skills_vault_modal_registers_syncs_and_attaches_in_add_edit() {
     app.open_edit();
     assert!(app.add.skills.contains("code-review"));
     app.add.field = 6;
-    app.on_key(key(KeyCode::Enter), 27, 70);
+    app.on_key(key(KeyCode::Char(' ')), 27, 70);
     assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_skill));
     app.on_key(key(KeyCode::Char(' ')), 27, 70);
     app.on_key(key(KeyCode::Enter), 27, 70);
@@ -1883,6 +1905,8 @@ fn unified_vault_modal_mouse_wheel_paste_and_outside_click() {
         top: Default::default(),
         picked: Default::default(),
         confirm_delete: None,
+        filter: LineInput::new(),
+        filtering: false,
         kind: VaultKindState::Tool {
             project_state: Default::default(),
             editor: None,
@@ -1912,7 +1936,16 @@ fn unified_vault_modal_mouse_wheel_paste_and_outside_click() {
         _ => panic!("expected tool editor"),
     }
 
-    // Left click outside the popup closes the vault modal.
+    // Left click outside the popup while an editor is open does NOT discard unsaved input.
+    app.on_mouse(
+        mouse(MouseEventKind::Down(MouseButton::Left), 0, 0),
+        area,
+        27,
+        70,
+    );
+    assert!(app.vault_modal.as_ref().is_some_and(|m| m.has_editor()));
+    // Closing the editor first, then clicking outside closes the vault modal.
+    app.on_key(key(KeyCode::Esc), 27, 70);
     app.on_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 0, 0),
         area,
@@ -2050,4 +2083,116 @@ fn palette_runs_actions_and_attention_sort_toggles() {
     assert_eq!(app.confirm_merge, Some(0));
     app.on_key(key(KeyCode::Esc), 24, 80);
     assert!(app.confirm_merge.is_none());
+}
+
+#[test]
+fn gsearch_accepts_jk_korean_and_scrolls_past_ten() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.on_key(key(KeyCode::Char('G')), 24, 80);
+    assert!(!app.wants_ascii_ime());
+    for c in ['j', 'k', '한', '글'] {
+        app.on_key(key(KeyCode::Char(c)), 24, 80);
+    }
+    assert_eq!(app.gsearch.as_ref().unwrap().query.as_str(), "jk한글");
+
+    let hits: Vec<GHit> = (0..15)
+        .map(|i| GHit {
+            pi: 0,
+            count: i + 1,
+        })
+        .collect();
+    app.gsearch.as_mut().unwrap().hits = hits;
+    for _ in 0..12 {
+        app.on_key(key(KeyCode::Down), 24, 80);
+    }
+    let g = app.gsearch.as_ref().unwrap();
+    assert_eq!(g.sel, 12);
+    assert!(g.top >= 3, "scroll window advances past row 10: {}", g.top);
+}
+
+#[test]
+fn short_terminal_renders_vault_editor_and_claude_limits_scope_to_claude() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![
+            proj("claude-app", dir.to_str().unwrap(), &["claude"]),
+            proj("codex-app", dir.to_str().unwrap(), &["codex"]),
+        ],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    let now_st = std::time::SystemTime::now();
+    let now = now_st
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    app.plan_limits = Some(crate::app::PlanLimits {
+        five_hour: Some(crate::usage::Limit {
+            used_pct: 20.0,
+            resets_at: Some(now + 3600),
+        }),
+        seven_day: None,
+        at: now_st,
+    });
+    let mut term = Terminal::new(TestBackend::new(110, 16)).unwrap();
+    let render_text = |t: &Terminal<TestBackend>| -> String {
+        t.backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    };
+    app.selected = 0; // claude-app
+    term.draw(|f| app.draw(f)).unwrap();
+    let out_claude = render_text(&term);
+    assert!(out_claude.contains("Claude 5h 80%"), "{out_claude}");
+
+    app.selected = 1; // codex-app
+    term.draw(|f| app.draw(f)).unwrap();
+    let out_codex = render_text(&term);
+    assert!(!out_codex.contains("Claude 5h"), "{out_codex}");
+
+    // Open Model editor on 16-row terminal: editor must still render.
+    app.on_key(key(KeyCode::Char('O')), 16, 110);
+    if !app.vault_modal.as_ref().is_some_and(|m| m.has_editor()) {
+        app.on_key(key(KeyCode::Char('a')), 16, 110);
+    }
+    term.draw(|f| app.draw(f)).unwrap();
+    let out_vault = render_text(&term);
+    assert!(out_vault.contains("Provider"), "{out_vault}");
+}
+
+#[test]
+fn sidebar_header_click_is_noop_and_add_tab_leaves_field4() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![proj("alpha", dir.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    let area = Size::new(100, 30);
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+
+    // Clicking the "Agents (0/1)" header row (row 1) in Manager mode must not start/focus.
+    app.on_mouse(
+        mouse(MouseEventKind::Down(MouseButton::Left), 4, 1),
+        area,
+        27,
+        70,
+    );
+    assert_eq!(app.mode, Mode::Manager);
+    assert!(app.sessions[0].is_none());
+
+    // Add form: Tab on empty Field 4 advances to Field 5.
+    app.on_key(key(KeyCode::Char('a')), 27, 70);
+    app.add.field = 4;
+    app.on_key(key(KeyCode::Tab), 27, 70);
+    assert_eq!(app.add.field, 5);
 }

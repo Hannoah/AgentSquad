@@ -37,6 +37,21 @@ impl App {
                 self.search.buf.insert(ch);
             }
             self.sync_search(true);
+        } else if let Some(p) = self.palette.as_mut() {
+            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                p.query.insert(ch);
+            }
+            p.sel = 0;
+        } else if let Some(g) = self.gsearch.as_mut() {
+            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                g.query.insert(ch);
+            }
+            self.refresh_gsearch();
+        } else if let Some(h) = self.history.as_mut().filter(|h| h.typing) {
+            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                h.query.insert(ch);
+            }
+            h.refilter();
         } else if self.paste_vault_modal(&data) {
         } else if self.mode == Mode::Add {
             for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
@@ -61,10 +76,52 @@ impl App {
         if matches!(m.kind, MouseEventKind::Down(_)) || wheel_lines(m.kind).is_some() {
             self.sel = None; // the cells would no longer match the text
         }
-        // The palette is keyboard-only: a click closes it and does nothing else.
         if self.palette.is_some() {
-            if matches!(m.kind, MouseEventKind::Down(_)) {
-                self.palette = None;
+            if let Some(lines) = wheel_lines(m.kind) {
+                let query = self
+                    .palette
+                    .as_ref()
+                    .map(|p| p.query.as_str())
+                    .unwrap_or_default();
+                let n = self.palette_hits(&query).len();
+                if let Some(p) = self.palette.as_mut() {
+                    if n > 0 {
+                        p.sel = if lines > 0 {
+                            p.sel.saturating_sub(1)
+                        } else {
+                            (p.sel + 1).min(n - 1)
+                        };
+                    }
+                }
+                self.dirty = true;
+            } else if m.kind == MouseEventKind::Down(MouseButton::Left) {
+                let popup = Self::palette_rect(area.into());
+                let at = ratatui::layout::Position::new(m.column, m.row);
+                if !popup.contains(at) {
+                    self.palette = None;
+                } else {
+                    let query = self
+                        .palette
+                        .as_ref()
+                        .map(|p| p.query.as_str())
+                        .unwrap_or_default();
+                    let hits = self.palette_hits(&query);
+                    let inner_h = usize::from(popup.height.saturating_sub(2));
+                    let vis_rows = inner_h.saturating_sub(4).clamp(1, PALETTE_ROWS);
+                    let sel = self.palette.as_ref().map(|p| p.sel).unwrap_or(0);
+                    let top = sel.saturating_sub(vis_rows.saturating_sub(1));
+                    // Row 0 = query, Row 1 = blank, Row 2.. = hits
+                    let first_hit_row = popup.y + 3;
+                    if m.row >= first_hit_row {
+                        let vis = usize::from(m.row - first_hit_row);
+                        if vis < vis_rows {
+                            let idx = top + vis;
+                            if let Some(&hit) = hits.get(idx) {
+                                self.run_palette_hit(Some(hit), rows, cols);
+                            }
+                        }
+                    }
+                }
                 self.dirty = true;
             }
             return;
@@ -117,19 +174,51 @@ impl App {
                     self.dirty = true;
                 }
             }
+        } else if let (Some(lines), Some(g)) = (wheel_lines(m.kind), self.gsearch.as_mut()) {
+            if !g.hits.is_empty() {
+                g.sel = if lines > 0 {
+                    g.sel.saturating_sub(1)
+                } else {
+                    (g.sel + 1).min(g.hits.len().saturating_sub(1))
+                };
+                g.top = keep_visible(g.top, g.sel, 10);
+            }
+            self.dirty = true;
+        } else if let (Some(lines), Some(pi)) = (wheel_lines(m.kind), self.context_menu) {
+            let (kind, restart_on_crash) = self
+                .cfg
+                .projects
+                .get(pi)
+                .map(|p| (p.kind, p.restart_on_crash))
+                .unwrap_or((Kind::Agent, false));
+            let count =
+                context_menu_items_for(slot_running(&self.sessions, pi), kind, restart_on_crash)
+                    .len();
+            if count > 0 {
+                self.context_sel = if lines > 0 {
+                    self.context_sel.saturating_sub(1)
+                } else {
+                    (self.context_sel + 1).min(count - 1)
+                };
+                self.dirty = true;
+            }
+        } else if let Some(lines) = wheel_lines(m.kind).filter(|_| self.mode == Mode::Help) {
+            let max_s = help_lines().len().saturating_sub(1) as u16;
+            if lines > 0 {
+                self.help_scroll = self.help_scroll.saturating_sub(1);
+            } else {
+                self.help_scroll = (self.help_scroll + 1).min(max_s);
+            }
+            self.dirty = true;
         } else if wheel_lines(m.kind).is_some()
-            && (self.mode == Mode::Help
-                || self.quick_reply.is_some()
-                || self.gsearch.is_some()
+            && (self.quick_reply.is_some()
                 || self.history.is_some()
                 || self.git_view.is_some()
-                || self.context_menu.is_some()
                 || !self.confirm_modals().is_empty())
         {
             // Keep modal popups isolated: wheel events do not leak into the dimmed background.
         } else if let Some(lines) = wheel_lines(m.kind) {
-            let over_sidebar = self.mode != Mode::Focus
-                && self.side_rect.width > 0
+            let over_sidebar = self.side_rect.width > 0
                 && self
                     .side_rect
                     .contains(ratatui::layout::Position::new(m.column, m.row));
@@ -137,9 +226,9 @@ impl App {
                 self.mgmt_sel = None;
                 if !self.order.is_empty() {
                     if lines > 0 {
-                        self.selected = (self.selected + self.order.len() - 1) % self.order.len();
+                        self.selected = self.selected.saturating_sub(1);
                     } else {
-                        self.selected = (self.selected + 1) % self.order.len();
+                        self.selected = (self.selected + 1).min(self.order.len().saturating_sub(1));
                     }
                 }
             } else if let Some(s) = self
@@ -149,9 +238,8 @@ impl App {
                 .and_then(|o| o.as_mut())
             {
                 let is_alt = s.parser.screen().alternate_screen();
-                let scrollback_len = s.parser.screen().scrollback_len();
 
-                if is_alt || (self.mode == Mode::Focus && scrollback_len == 0) {
+                if is_alt {
                     let mouse_mode = s.parser.screen().mouse_protocol_mode();
                     if mouse_mode != vt100::MouseProtocolMode::None {
                         // Terminal coordinates are 1-based; the pane's
@@ -169,13 +257,11 @@ impl App {
                         );
                         let _ = s.input(&seq);
                     } else {
-                        // Alternate scroll mode:
-                        // In fullscreen/alternate screen mode (like Claude Code, vim, less),
-                        // translate wheel notches into PageUp/PageDown so the viewport scrolls naturally.
+                        // Alternate scroll mode: send 3x Up/Down arrows instead of full PageUp/PageDown.
                         let seq: &[u8] = if lines > 0 {
-                            b"\x1b[5~" // PageUp
+                            b"\x1b[A\x1b[A\x1b[A"
                         } else {
-                            b"\x1b[6~" // PageDown
+                            b"\x1b[B\x1b[B\x1b[B"
                         };
                         let _ = s.input(seq);
                     }
@@ -256,24 +342,24 @@ impl App {
                     self.gsearch = None;
                     self.dirty = true;
                 } else {
-                    // With an empty query the first inner row is a hint,
-                    // so hit rows start one row lower.
-                    let hint_rows =
-                        usize::from(self.gsearch.as_ref().is_some_and(|g| g.query.is_empty()));
-                    let pick = (m.row >= popup.y + 1 + hint_rows as u16)
-                        .then(|| usize::from(m.row - popup.y - 1 - hint_rows as u16));
-                    let same = pick.is_some_and(|i| {
-                        self.gsearch
-                            .as_ref()
-                            .is_some_and(|g| i < g.hits.len().min(10) && g.sel == i)
-                    });
-                    if same {
-                        self.jump_gsearch();
-                    } else if let Some(i) = pick {
-                        if let Some(g) = self.gsearch.as_mut() {
-                            if i < g.hits.len().min(10) {
-                                g.sel = i;
-                                self.dirty = true;
+                    // Row 0 inside the border is the query input line; hit rows start at popup.y + 2.
+                    let top = self.gsearch.as_ref().map(|g| g.top).unwrap_or(0);
+                    let empty_q = self.gsearch.as_ref().is_some_and(|g| g.query.is_empty());
+                    if !empty_q && m.row >= popup.y + 2 {
+                        let vis_row = usize::from(m.row - popup.y - 2);
+                        if vis_row < 10 {
+                            let i = top + vis_row;
+                            let same = self
+                                .gsearch
+                                .as_ref()
+                                .is_some_and(|g| i < g.hits.len() && g.sel == i);
+                            if same {
+                                self.jump_gsearch();
+                            } else if let Some(g) = self.gsearch.as_mut() {
+                                if i < g.hits.len() {
+                                    g.sel = i;
+                                    self.dirty = true;
+                                }
                             }
                         }
                     }
@@ -386,10 +472,13 @@ impl App {
                 if !popup.contains(clicked) {
                     if self.add.path.is_empty() && self.add.cmd.is_empty() {
                         self.mode = Mode::Manager;
+                    } else {
+                        self.set_message("Press Esc to discard the form.", Notice::Info);
                     }
                 } else {
                     let rel_y = m.row.saturating_sub(popup.y + 1);
-                    let list_h = self.add_list_h();
+                    let list_h = self.add_list_h_for(area.height);
+                    let max_rows = self.add_pick_rows_for(area.height);
                     let editing = self.add.edit.is_some();
                     // The Server row sits above the rest of the form.
                     match rel_y.checked_sub(1) {
@@ -399,41 +488,50 @@ impl App {
                         }
                         Some(0) => self.add.field = 0,
                         Some(r) if r <= list_h => {
-                            let win = self.add_pick_window();
+                            let win = self.add_pick_window_for(max_rows);
                             let row = usize::from(r.saturating_sub(2));
                             if r >= 2 && row < win.len() {
                                 self.pick_path(win.start + row);
                             }
                         }
-                        Some(r) => match r - list_h {
-                            1 if !editing => {
-                                self.add.field = 1;
-                                self.add.kind = self.add.kind.toggled();
+                        Some(r) => {
+                            let off = u16::from(self.add.kind == Kind::Service);
+                            match r - list_h {
+                                1 if !editing => {
+                                    self.add.field = 1;
+                                    self.add.kind = self.add.kind.toggled();
+                                }
+                                2 => self.add.field = 2,
+                                3 => {
+                                    self.add.field = 3;
+                                    self.add.autostart = !self.add.autostart;
+                                }
+                                4 if off == 1 => {
+                                    self.add.field = 10;
+                                    self.add.restart_on_crash = !self.add.restart_on_crash;
+                                }
+                                x if x == 4 + off && !editing && self.add.kind == Kind::Agent => {
+                                    self.add.field = 4;
+                                }
+                                x if x == 5 + off => {
+                                    self.add.field = 5;
+                                    self.open_env_modal(VaultTarget::AddForm);
+                                }
+                                x if x == 6 + off => {
+                                    self.add.field = 6;
+                                    self.open_skill_modal(VaultTarget::AddForm);
+                                }
+                                x if x == 7 + off => {
+                                    self.add.field = 7;
+                                    self.open_tool_modal(VaultTarget::AddForm);
+                                }
+                                x if x == 8 + off => {
+                                    self.add.field = 8;
+                                    self.open_ref_modal(VaultTarget::AddForm);
+                                }
+                                _ => {}
                             }
-                            2 => self.add.field = 2,
-                            3 => {
-                                self.add.field = 3;
-                                self.add.autostart = !self.add.autostart;
-                            }
-                            4 if !editing && self.add.kind == Kind::Agent => self.add.field = 4,
-                            5 => {
-                                self.add.field = 5;
-                                self.open_env_modal(VaultTarget::AddForm);
-                            }
-                            6 => {
-                                self.add.field = 6;
-                                self.open_skill_modal(VaultTarget::AddForm);
-                            }
-                            7 => {
-                                self.add.field = 7;
-                                self.open_tool_modal(VaultTarget::AddForm);
-                            }
-                            8 => {
-                                self.add.field = 8;
-                                self.open_ref_modal(VaultTarget::AddForm);
-                            }
-                            _ => {}
-                        },
+                        }
                     }
                 }
                 self.dirty = true;
@@ -482,14 +580,11 @@ impl App {
             {
                 // Header, group label, blank space or border of the manager:
                 // from a terminal, hand the keyboard back to the manager;
-                // from the manager, hand it to the selected session, starting
-                // it first if it is stopped (same as re-clicking its row).
+                // from the manager, clicking neutral chrome is a no-op.
                 if self.mode == Mode::Focus {
                     self.mode = Mode::Manager;
-                } else if let Some(&pi) = self.order.get(self.selected) {
-                    self.open_session(pi, rows, cols);
+                    self.dirty = true;
                 }
-                self.dirty = true;
             } else if self
                 .pane_rect
                 .contains(ratatui::layout::Position::new(m.column, m.row))
@@ -522,7 +617,9 @@ impl App {
                 .contains(ratatui::layout::Position::new(m.column, m.row))
             {
                 self.open_quick_reply();
-            } else if m.row >= area.height.saturating_sub(1) && m.column < 12 {
+            } else if m.row >= area.height.saturating_sub(1)
+                && m.column < width(self.status_chip().0) as u16
+            {
                 // Clicking the status-bar mode chip toggles help
                 self.mode = if self.mode == Mode::Help {
                     Mode::Manager
@@ -555,8 +652,12 @@ impl App {
             }
         } else if m.kind == MouseEventKind::Up(MouseButton::Left) {
             match self.sel {
-                // A drag copies the moment the button comes up.
-                Some(sel) if sel.moved => self.copy_selection(),
+                // A drag copies the moment the button comes up, then clears
+                // the highlight so Ctrl+C right after sends SIGINT cleanly.
+                Some(sel) if sel.moved => {
+                    self.copy_selection();
+                    self.sel = None;
+                }
                 // A plain click on a stopped session restarts it, or focuses a
                 // deferred zoomed pane.
                 Some(sel) => {

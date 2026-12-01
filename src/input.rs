@@ -321,11 +321,20 @@ pub fn normalize_ctrl_alt_key(mut k: KeyEvent) -> KeyEvent {
 }
 /// Key outcome while a confirmation modal is pending:
 /// `Some(true)` confirms, `Some(false)` cancels, `None` ignores the key.
-/// `Enter` counts as `y` in every prompt by request, the destructive ones
-/// (stop, remove, restart, quit) and the update prompt included.
+/// `Enter` counts as `y` only for non-destructive prompts (start all, update).
 pub fn confirm_key(code: KeyCode) -> Option<bool> {
     match hotkey_code(code, KeyModifiers::NONE) {
         KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
+        KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => Some(false),
+        _ => None,
+    }
+}
+
+/// Key outcome for destructive confirmations (stop, restart, remove, merge, quit, kill):
+/// requires an explicit `y` (never `Enter`) to prevent accidental confirmation.
+pub fn confirm_destructive_key(code: KeyCode) -> Option<bool> {
+    match hotkey_code(code, KeyModifiers::NONE) {
+        KeyCode::Char('y') | KeyCode::Char('Y') => Some(true),
         KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => Some(false),
         _ => None,
     }

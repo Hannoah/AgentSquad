@@ -80,7 +80,7 @@ impl App {
     }
 
     pub(super) fn key_confirm_merge(&mut self, k: KeyEvent) {
-        match confirm_key(k.code) {
+        match confirm_destructive_key(k.code) {
             Some(true) => {
                 let Some(pi) = self.confirm_merge.take() else {
                     return;
@@ -373,10 +373,23 @@ impl App {
             return;
         }
         let autostart = self.add.autostart;
+        let restart_on_crash =
+            self.cfg.projects[pi].kind == Kind::Service && self.add.restart_on_crash;
+        if self.cfg.projects[pi].kind == Kind::Service
+            && self.cfg.projects[pi].restart_on_crash != restart_on_crash
+        {
+            if let Err(e) = persist_restart_on_crash(&name, restart_on_crash) {
+                self.add.err = format!("Save failed: {e:#}");
+                return;
+            }
+        }
         let path = {
             let p = &mut self.cfg.projects[pi];
             p.command = if cmd.is_empty() { shell() } else { cmd };
             p.autostart = autostart;
+            if p.kind == Kind::Service {
+                p.restart_on_crash = restart_on_crash;
+            }
             p.path.clone()
         };
         let current_dotenv = envvault::read_dotenv(&path);
@@ -565,9 +578,10 @@ impl App {
     /// session with the same query loaded into its own find (`F`).
     pub(super) fn open_gsearch(&mut self) {
         self.gsearch = Some(GSearch {
-            query: String::new(),
+            query: LineInput::new(),
             hits: Vec::new(),
             sel: 0,
+            top: 0,
         });
         self.dirty = true;
     }
@@ -578,7 +592,7 @@ impl App {
         let query = self
             .gsearch
             .as_ref()
-            .map(|g| g.query.clone())
+            .map(|g| g.query.as_str())
             .unwrap_or_default();
         let order = self.order.clone();
         let mut hits = Vec::new();
@@ -598,6 +612,7 @@ impl App {
         if let Some(g) = self.gsearch.as_mut() {
             g.hits = hits;
             g.sel = g.sel.min(g.hits.len().saturating_sub(1));
+            g.top = keep_visible(g.top, g.sel, 10);
         }
         self.dirty = true;
     }
@@ -610,7 +625,7 @@ impl App {
             Some(g) if !g.query.is_empty() => match g.hits.get(g.sel) {
                 Some(hit) => (
                     hit.pi,
-                    g.query.clone(),
+                    g.query.as_str(),
                     g.hits.iter().map(|h| h.count).sum::<usize>(),
                 ),
                 None => return,
@@ -642,35 +657,34 @@ impl App {
     }
 
     pub(super) fn key_gsearch(&mut self, k: KeyEvent) {
-        if self.gsearch.is_none() {
+        let Some(g) = self.gsearch.as_mut() else {
             return;
-        }
+        };
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Esc => self.gsearch = None,
             KeyCode::Enter => self.jump_gsearch(),
-            KeyCode::Down | KeyCode::Char('j') => {
-                if let Some(g) = self.gsearch.as_mut() {
-                    g.sel = (g.sel + 1).min(g.hits.len().saturating_sub(1));
+            KeyCode::Down | KeyCode::Char('n') if k.code == KeyCode::Down || ctrl => {
+                g.sel = (g.sel + 1).min(g.hits.len().saturating_sub(1));
+                g.top = keep_visible(g.top, g.sel, 10);
+            }
+            KeyCode::Up | KeyCode::Char('p') if k.code == KeyCode::Up || ctrl => {
+                g.sel = g.sel.saturating_sub(1);
+                g.top = keep_visible(g.top, g.sel, 10);
+            }
+            KeyCode::PageDown => {
+                g.sel = (g.sel + 10).min(g.hits.len().saturating_sub(1));
+                g.top = keep_visible(g.top, g.sel, 10);
+            }
+            KeyCode::PageUp => {
+                g.sel = g.sel.saturating_sub(10);
+                g.top = keep_visible(g.top, g.sel, 10);
+            }
+            _ => {
+                if g.query.edit_key(k) == Some(true) {
+                    self.refresh_gsearch();
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                if let Some(g) = self.gsearch.as_mut() {
-                    g.sel = g.sel.saturating_sub(1);
-                }
-            }
-            KeyCode::Backspace => {
-                if let Some(g) = self.gsearch.as_mut() {
-                    g.query.pop();
-                }
-                self.refresh_gsearch();
-            }
-            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                if let Some(g) = self.gsearch.as_mut() {
-                    g.query.push(c);
-                }
-                self.refresh_gsearch();
-            }
-            _ => {}
         }
         self.dirty = true;
     }
@@ -706,25 +720,21 @@ impl App {
                     h.refilter();
                 }
                 KeyCode::Enter => h.typing = false,
-                KeyCode::Backspace => {
-                    h.query.pop();
-                    h.refilter();
+                _ => {
+                    if h.query.edit_key(k) == Some(true) {
+                        h.refilter();
+                    }
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    h.query.push(c);
-                    h.refilter();
-                }
-                _ => {}
             }
             self.dirty = true;
             return;
         }
         match k.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('h') => self.history = None,
+            KeyCode::Esc | KeyCode::Char('q') => self.history = None,
+            KeyCode::Char('h') if h.kind == "History" => self.history = None,
+            KeyCode::Char('L') if h.kind == "Lessons" => self.history = None,
             KeyCode::Char('/') => {
-                h.query.clear();
                 h.typing = true;
-                h.refilter();
             }
             KeyCode::Down | KeyCode::Char('j') => h.select(h.sel + 1),
             KeyCode::Up | KeyCode::Char('k') => h.select(h.sel.saturating_sub(1)),
@@ -794,7 +804,7 @@ impl App {
         self.dirty = true;
         // A pending kill takes only the answer; anything but `y` cancels.
         if let Some(t) = p.confirm.take() {
-            if matches!(k.code, KeyCode::Char('y') | KeyCode::Enter) {
+            if confirm_destructive_key(k.code) == Some(true) {
                 // Re-resolve the PID now: the row may be stale and PIDs get
                 // recycled, so a stale row must not kill an unrelated tree.
                 let recorded = p
@@ -879,7 +889,7 @@ impl App {
     }
 
     pub(super) fn key_confirm_quit(&mut self, k: KeyEvent) {
-        match confirm_key(k.code) {
+        match confirm_destructive_key(k.code) {
             Some(true) => {
                 self.quit = true;
             }
@@ -921,7 +931,7 @@ impl App {
     }
 
     pub(super) fn key_confirm_stop(&mut self, k: KeyEvent) {
-        match confirm_key(k.code) {
+        match confirm_destructive_key(k.code) {
             Some(true) => {
                 if let Some(pi) = self.confirm_stop.take() {
                     self.stop_slot(pi, "stopped by user");
@@ -939,7 +949,7 @@ impl App {
     }
 
     pub(super) fn key_confirm_restart(&mut self, k: KeyEvent, rows: u16, cols: u16) {
-        match confirm_key(k.code) {
+        match confirm_destructive_key(k.code) {
             Some(true) => {
                 if let Some(pi) = self.confirm_restart.take() {
                     self.restart(pi, rows, cols);
@@ -951,7 +961,7 @@ impl App {
     }
 
     pub(super) fn key_confirm_remove(&mut self, k: KeyEvent) {
-        match confirm_key(k.code) {
+        match confirm_destructive_key(k.code) {
             Some(true) => {
                 if let Some(pi) = self.confirm_remove.take() {
                     // Save first: a failed save leaves the project and
@@ -1039,8 +1049,8 @@ impl App {
         let running = slot_running(&self.sessions, pi);
         let target = VaultTarget::Project(pi);
         match key {
-            'f' if running => self.mode = Mode::Focus,
-            'f' => self.open_session(pi, rows, cols),
+            'o' if running => self.mode = Mode::Focus,
+            'o' => self.open_session(pi, rows, cols),
             'm' if running => {
                 self.mode = Mode::Send;
                 self.send_to = SendTo::One;

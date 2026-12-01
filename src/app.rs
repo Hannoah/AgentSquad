@@ -416,6 +416,7 @@ pub(crate) struct AddForm {
     pub(crate) cmd: LineInput,
     pub(crate) under: LineInput,
     pub(crate) autostart: bool,
+    pub(crate) restart_on_crash: bool,
     /// Shared env keys selected in Add/Edit mode to apply to `.env` on save.
     pub(crate) env: BTreeSet<String>,
     /// Shared skills selected in Add/Edit mode to install on save.
@@ -448,6 +449,7 @@ impl AddForm {
             cmd: LineInput::new(),
             under: LineInput::new(),
             autostart: false,
+            restart_on_crash: false,
             env: BTreeSet::new(),
             skills: BTreeSet::new(),
             tools: BTreeSet::new(),
@@ -583,6 +585,7 @@ pub(crate) struct App {
     /// Last message seen and when it first appeared, for expiry.
     pub(crate) msg_seen: String,
     pub(crate) msg_at: Instant,
+    pub(crate) notifications: std::collections::VecDeque<(String, Notice)>,
     pub(crate) dirty: bool,
     /// `squad start <name>`: start and focus the first selection once.
     pub(crate) first: bool,
@@ -677,6 +680,7 @@ pub(crate) struct App {
     /// Terminal scrollback search state (`F` / `Ctrl+F`).
     pub(crate) search: SearchState,
     pub(crate) hangul_hotkey_seen: bool,
+    pub(crate) help_scroll: u16,
     /// Arrow keys past the last project land on the Management rows:
     /// `0` = Memory monitor, `1` = Environment Variable, `2` = Skills, `3` = Tools,
     /// `4` = References, `5` = Lessons, `6` = LLM models, `7` = Servers.
@@ -824,10 +828,21 @@ impl App {
             git_view: None,
             search: SearchState::new(),
             hangul_hotkey_seen: false,
+            help_scroll: 0,
             mgmt_sel: None,
             jump_buf: String::new(),
             jump_at: Instant::now() - Duration::from_secs(10),
+            notifications: std::collections::VecDeque::new(),
             quit: false,
+        }
+    }
+
+    pub(crate) fn sync_selection_search(&mut self) {
+        if self.search.active {
+            let cur_pi = self.order.get(self.selected).copied();
+            if self.search.pi != cur_pi {
+                self.clear_search();
+            }
         }
     }
 
@@ -864,6 +879,9 @@ impl App {
             .as_ref()
             .is_some_and(VaultModal::wants_text_input)
             || self.quick_reply.as_ref().is_some_and(|q| q.typing)
+            || self.gsearch.is_some()
+            || self.history.as_ref().is_some_and(|h| h.typing)
+            || self.palette.is_some()
         {
             return false;
         }
@@ -1220,6 +1238,7 @@ impl App {
     pub(crate) fn jump_attention(&mut self) {
         let n = self.order.len();
         if n <= 1 {
+            self.set_message("No other session needs attention.", Notice::Info);
             return;
         }
         let needs_att = |pi: usize| {
@@ -1243,6 +1262,8 @@ impl App {
         };
         if let Some(pos) = next_matching(&needs_att).or_else(|| next_matching(&is_up)) {
             self.selected = pos;
+        } else {
+            self.set_message("No session needs attention.", Notice::Info);
         }
     }
 
@@ -1272,12 +1293,43 @@ impl App {
         self.dirty = true;
     }
 
+    pub(crate) fn set_message(&mut self, text: impl Into<String>, kind: Notice) {
+        let text = text.into();
+        if matches!(kind, Notice::Warn | Notice::Error) && text != self.hints {
+            if self.notifications.len() >= 20 {
+                self.notifications.pop_front();
+            }
+            self.notifications.push_back((text.clone(), kind));
+        }
+        self.msg_seen.clone_from(&text);
+        self.msg_at = Instant::now();
+        self.message = (text, kind);
+        self.dirty = true;
+    }
+
     /// Messages fade back to the idle hints; otherwise the last one would
     /// hide the key hints for good.
     fn expire_message(&mut self) {
         if self.message.0 != self.msg_seen {
             self.msg_seen.clone_from(&self.message.0);
             self.msg_at = Instant::now();
+            if matches!(self.message.1, Notice::Warn | Notice::Error)
+                && self.message.0 != self.hints
+            {
+                if self.notifications.len() >= 20 {
+                    self.notifications.pop_front();
+                }
+                self.notifications
+                    .push_back((self.message.0.clone(), self.message.1));
+            }
+        }
+        // Pause expiry while an input mode hides the status message.
+        if matches!(
+            self.mode,
+            Mode::Filter | Mode::Search | Mode::Send | Mode::Add
+        ) {
+            self.msg_at = Instant::now();
+            return;
         }
         if self.message.0 != self.hints && self.msg_at.elapsed() >= message_ttl(self.message.1) {
             self.message = (self.hints.clone(), Notice::Info);
@@ -1401,18 +1453,20 @@ impl App {
         while let Ok(m) = self.upd_rx.try_recv() {
             match m {
                 UpdateMsg::Available(tag) => {
-                    self.message = (format!("Update {tag} available"), Notice::Warn);
+                    self.message = (
+                        format!("Update {tag} available — press U to install"),
+                        Notice::Info,
+                    );
                     self.update_offer = Some(tag);
                 }
                 UpdateMsg::Installed(tag) => {
                     self.updating = false;
                     self.message = (
                         format!(
-                            "Updated to {tag}. Restart squad to use it; sessions keep running."
+                            "Updated to {tag}. Press U to restart squad; sessions keep running."
                         ),
                         Notice::Info,
                     );
-                    // The prompt below asks whether to restart into it now.
                     self.applied = Some(tag);
                 }
                 UpdateMsg::Failed(e) => {
@@ -1421,17 +1475,6 @@ impl App {
                     self.message = (format!("Update failed: {e}"), Notice::Error);
                 }
             }
-            self.dirty = true;
-        }
-        // Ask only when nothing else owns the keyboard, so a prompt never
-        // swallows keystrokes meant for a session or another input.
-        let keyboard_free = self.mode == Mode::Manager && !self.has_modal();
-        if keyboard_free && !self.updating && !self.confirm_update && self.update_offer.is_some() {
-            self.confirm_update = true;
-            self.dirty = true;
-        }
-        if keyboard_free && !self.confirm_update && !self.confirm_apply && self.applied.is_some() {
-            self.confirm_apply = true;
             self.dirty = true;
         }
         for (pi, slot) in self.sessions.iter_mut().enumerate() {
@@ -1740,6 +1783,7 @@ impl App {
         }
         self.add.under.set(p.reports_to.as_deref().unwrap_or(""));
         self.add.autostart = p.autostart;
+        self.add.restart_on_crash = p.restart_on_crash;
         self.add.field = 2;
         self.path_edited();
     }
@@ -1760,6 +1804,7 @@ impl App {
         self.add.cmd.clear();
         self.add.under.clear();
         self.add.autostart = false;
+        self.add.restart_on_crash = false;
         self.add.env.clear();
         self.add.skills.clear();
         self.add.tools.clear();
@@ -1934,9 +1979,10 @@ pub(crate) struct GHit {
 /// Typing narrows the hit list live; `Enter` jumps to the picked session
 /// with the same query loaded into its own find (`F`).
 pub(crate) struct GSearch {
-    pub(crate) query: String,
+    pub(crate) query: LineInput,
     pub(crate) hits: Vec<GHit>,
     pub(crate) sel: usize,
+    pub(crate) top: usize,
 }
 
 pub(crate) struct History {
@@ -1948,7 +1994,7 @@ pub(crate) struct History {
     /// Visible rows into `items` when `query` filters the list.
     view: Vec<usize>,
     /// List filter text (`/` focuses it, `Enter` keeps, `Esc` clears).
-    query: String,
+    query: LineInput,
     typing: bool,
     sel: usize,
     top: std::cell::Cell<usize>,
@@ -1967,7 +2013,7 @@ impl History {
             project: project.to_string(),
             items,
             view,
-            query: String::new(),
+            query: LineInput::new(),
             typing: false,
             sel: 0,
             top: Default::default(),
@@ -2003,7 +2049,7 @@ impl History {
     }
     /// Recompute the visible rows after the filter text changed.
     fn refilter(&mut self) {
-        self.view = crate::ledger::filter_sitrep_names(&self.items, &self.query);
+        self.view = crate::ledger::filter_sitrep_names(&self.items, &self.query.as_str());
         self.sel = 0;
         self.load();
     }
