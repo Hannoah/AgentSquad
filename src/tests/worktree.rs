@@ -156,6 +156,9 @@ fn repo_with_worktree(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std
     git(&repo, &["init", "-q", "-b", "trunk"]);
     git(&repo, &["config", "user.email", "t@example.com"]);
     git(&repo, &["config", "user.name", "t"]);
+    // Windows runners default to autocrlf, which would turn checked-out
+    // files' LF into CRLF and break the byte-exact checks below.
+    git(&repo, &["config", "core.autocrlf", "false"]);
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "init"]);
