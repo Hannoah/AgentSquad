@@ -2245,6 +2245,10 @@ fn vault_tab_dirty_pick_guard_and_filtered_toggle_all() {
         m.picked.clear();
         m.initial_picked.clear();
         m.sel = 0;
+        // An empty real vault (CI) opens a blank editor that eats the keys below.
+        if let VaultKindState::Env { editor, .. } = &mut m.kind {
+            *editor = None;
+        }
     }
     app.on_key(key(KeyCode::Char(' ')), 27, 70);
     app.on_key(key(KeyCode::Tab), 27, 70);
