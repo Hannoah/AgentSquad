@@ -162,3 +162,68 @@ fn plan_limits_follow_the_newest_snapshot() {
     // Kept after the sessions are gone.
     assert_eq!(newest_plan_limits(Some(got), std::iter::empty()), Some(got));
 }
+
+#[test]
+fn reads_codex_copilot_and_muse_limits() {
+    // Codex rollout `token_count` event.
+    let codex = r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":20.0,"window_minutes":300,"resets_at":1000},"secondary":{"used_percent":38.0,"window_minutes":10080,"resets_at":2000}}}}"#;
+    let w = parse_codex_line(codex).unwrap();
+    assert_eq!(w[0].0, "5h");
+    assert_eq!(w[0].1.used_pct, 20.0);
+    assert_eq!(
+        w[1],
+        (
+            "7d",
+            Limit {
+                used_pct: 38.0,
+                resets_at: Some(2000)
+            }
+        )
+    );
+    let empty = r#"{"payload":{"rate_limits":{"primary":null,"secondary":null}}}"#;
+    assert!(parse_codex_line(empty).is_none());
+
+    // Copilot cache: comment header, an unlimited/zero-entitlement account
+    // and two metered ones; the newest reset date wins.
+    let copilot = r#"// Disposable cache
+{"copilotUserCache":{
+ "a":{"response":{"quota_reset_date_utc":"2026-12-01T00:00:00.000Z","quota_snapshots":{"premium_interactions":{"entitlement":3000,"percent_remaining":41.9,"unlimited":false,"timestamp_utc":"2026-11-20T05:45:22Z"}}}},
+ "b":{"response":{"quota_reset_date_utc":"2027-01-01T00:00:00.000Z","quota_snapshots":{"premium_interactions":{"entitlement":3000,"percent_remaining":90,"unlimited":false,"timestamp_utc":"2026-12-01T23:58:48Z"}}}},
+ "c":{"response":{"quota_reset_date_utc":"2027-02-01T00:00:00.000Z","quota_snapshots":{"premium_interactions":{"entitlement":0,"percent_remaining":0,"unlimited":false}}}}
+}}"#;
+    let w = parse_copilot_cache(copilot).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].0, "mo");
+    assert!((w[0].1.left_pct() - 90.0).abs() < 1e-9);
+    assert_eq!(w[0].1.resets_at, Some(1_798_761_600)); // 2027-01-01T00:00Z
+
+    // Muse `usage --json`, after a launcher notice line.
+    let muse = "update available\n{\"schemaVersion\":1,\"allowance\":{\"tier\":\"pro\",\"window\":{\"usedPercent\":12.5,\"windowDurationMins\":300,\"resetsAtMs\":5000000},\"weekly\":{\"usedPercent\":60,\"resetsAtMs\":9000000}}}";
+    let w = parse_muse_usage(muse).unwrap();
+    assert_eq!(
+        w[0],
+        (
+            "5h",
+            Limit {
+                used_pct: 12.5,
+                resets_at: Some(5000)
+            }
+        )
+    );
+    assert_eq!(
+        w[1],
+        (
+            "7d",
+            Limit {
+                used_pct: 60.0,
+                resets_at: Some(9000)
+            }
+        )
+    );
+    let none = r#"{"schemaVersion":1,"allowance":null,"reason":"server_sent_no_usage"}"#;
+    assert!(parse_muse_usage(none).is_none());
+    assert_eq!(
+        windows_label(&w, 0).as_deref(),
+        Some("5h 88% · 7d 40% left")
+    );
+}

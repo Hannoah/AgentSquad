@@ -125,40 +125,53 @@ impl App {
         let now_secs = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let (five, seven) = self
-            .plan_limits
-            .map(|l| l.live(now_secs))
-            .unwrap_or((None, None));
-        // Narrow bars keep the hints, unless a window is running low.
-        let plan_low = crate::usage::tightest_left(five, seven)
-            .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
-        let plan_crit = crate::usage::tightest_left(five, seven)
-            .is_some_and(|l| l < crate::usage::CRITICAL_LEFT_PCT);
+        // The selected agent's plan windows: Claude from its status line,
+        // Codex/Copilot/Muse from what `poll_other_limits` read.
+        let sel_stem = sel_pi.and_then(|pi| self.agent_stem(pi));
         let is_claude_sel = sel_pi.is_some_and(|pi| {
             self.sessions
                 .get(pi)
                 .and_then(|o| o.as_ref())
                 .is_some_and(|s| s.claude_usage.is_some())
-                || self
-                    .cfg
-                    .projects
-                    .get(pi)
-                    .and_then(|p| p.command.first())
-                    .and_then(|c| std::path::Path::new(c).file_stem())
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|s| s.eq_ignore_ascii_case("claude"))
-        });
-        let mut plan_text = if is_claude_sel
-            && ((!hide_telemetry && f.area().width >= 90)
-                || (plan_low && (!hide_telemetry || plan_crit) && f.area().width >= 60))
+        }) || sel_stem.as_deref() == Some("claude");
+        let (plan_title, wins): (&str, crate::usage::Windows) = if is_claude_sel {
+            let (five, seven) = self
+                .plan_limits
+                .map(|l| l.live(now_secs))
+                .unwrap_or((None, None));
+            let w = [("5h", five), ("7d", seven)]
+                .into_iter()
+                .filter_map(|(t, l)| Some((t, l?)))
+                .collect();
+            ("Claude", w)
+        } else {
+            crate::usage::OTHER_AGENTS
+                .iter()
+                .find(|(s, _)| sel_stem.as_deref() == Some(*s))
+                .and_then(|(s, title)| {
+                    let w = self.other_limits.get(*s)?.iter().copied();
+                    Some((
+                        *title,
+                        w.filter(|(_, l)| crate::usage::live(Some(*l), now_secs).is_some())
+                            .collect(),
+                    ))
+                })
+                .unwrap_or(("", Vec::new()))
+        };
+        let tightest = wins.iter().map(|(_, l)| l.left_pct()).reduce(f64::min);
+        // Narrow bars keep the hints, unless a window is running low.
+        let plan_low = tightest.is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
+        let plan_crit = tightest.is_some_and(|l| l < crate::usage::CRITICAL_LEFT_PCT);
+        let mut plan_text = if (!hide_telemetry && f.area().width >= 90)
+            || (plan_low && (!hide_telemetry || plan_crit) && f.area().width >= 60)
         {
-            crate::usage::limits_label(five, seven, now_secs)
-                .map(|l| format!("Claude {l}"))
+            crate::usage::windows_label(&wins, now_secs)
+                .map(|l| format!("{plan_title} {l}"))
                 .unwrap_or_default()
         } else {
             String::new()
         };
-        let plan_style = match crate::usage::tightest_left(five, seven) {
+        let plan_style = match tightest {
             Some(l) if l < crate::usage::CRITICAL_LEFT_PCT => Style::default()
                 .fg(Color::Red)
                 .add_modifier(ratatui::style::Modifier::BOLD),

@@ -522,7 +522,50 @@ pub(crate) fn newest_plan_limits<'a>(
         .max_by_key(|p| p.at)
 }
 
+/// How often Codex/Copilot/Muse limits are re-read.
+const OTHER_LIMITS_EVERY: Duration = Duration::from_secs(120);
+
 impl App {
+    /// Lower-case program stem of a project's command: `claude`, `codex`...
+    pub(crate) fn agent_stem(&self, pi: usize) -> Option<String> {
+        let c = self.cfg.projects.get(pi)?.command.first()?;
+        Some(crate::config::program_stem(c).to_ascii_lowercase())
+    }
+
+    /// Take finished limit reads; start new ones every `OTHER_LIMITS_EVERY`
+    /// for the other agents that have a running session.
+    fn poll_other_limits(&mut self) {
+        while let Ok((agent, wins)) = self.other_limits_rx.try_recv() {
+            self.other_limits.insert(agent, wins);
+            self.dirty = true;
+        }
+        if self
+            .other_limits_at
+            .is_some_and(|t| t.elapsed() < OTHER_LIMITS_EVERY)
+        {
+            return;
+        }
+        let mut agents: Vec<String> = (0..self.sessions.len())
+            .filter(|&pi| matches!(self.sessions.get(pi), Some(Some(s)) if s.status.is_running()))
+            .filter_map(|pi| self.agent_stem(pi))
+            .filter(|a| crate::usage::OTHER_AGENTS.iter().any(|(s, _)| s == a))
+            .collect();
+        agents.sort();
+        agents.dedup();
+        if agents.is_empty() {
+            return; // read as soon as one starts
+        }
+        self.other_limits_at = Some(Instant::now());
+        for agent in agents {
+            let tx = self.other_limits_tx.clone();
+            std::thread::spawn(move || {
+                if let Some(w) = crate::usage::other_limits(&agent) {
+                    let _ = tx.send((agent, w));
+                }
+            });
+        }
+    }
+
     /// Re-read every local project's branch; marks the screen dirty when one
     /// changed (an agent switched branches).
     pub(crate) fn refresh_branches(&mut self) {
@@ -606,6 +649,12 @@ pub(crate) struct App {
     /// The Claude plan's 5-hour and 7-day limits from the newest status line
     /// snapshot any session wrote, kept after that session ends.
     pub(crate) plan_limits: Option<PlanLimits>,
+    /// Codex/Copilot/Muse plan limits by program stem, polled on a worker
+    /// for the agents that have a running session.
+    pub(crate) other_limits: HashMap<String, crate::usage::Windows>,
+    pub(crate) other_limits_rx: mpsc::Receiver<(String, crate::usage::Windows)>,
+    pub(crate) other_limits_tx: mpsc::Sender<(String, crate::usage::Windows)>,
+    pub(crate) other_limits_at: Option<Instant>,
     /// Branch checked out per project folder (read from `.git/HEAD`), and
     /// when it was last read.
     pub(crate) branches: HashMap<std::path::PathBuf, Option<String>>,
@@ -739,6 +788,7 @@ impl App {
         let (wt_tx, wt_rx) = mpsc::channel::<crate::worktree::Done>();
         let (model_tx, model_rx) = mpsc::channel();
         let (nudge_tx, nudge_rx) = mpsc::channel();
+        let (other_limits_tx, other_limits_rx) = mpsc::channel();
         if update_check_enabled() {
             let tx = upd_tx.clone();
             thread::spawn(move || watch_for_updates(tx));
@@ -789,6 +839,10 @@ impl App {
             nudge_tx,
             nudge_rx,
             plan_limits: None,
+            other_limits: HashMap::new(),
+            other_limits_rx,
+            other_limits_tx,
+            other_limits_at: None,
             branches: HashMap::new(),
             branches_at: None,
             attention_sort: false,
@@ -1409,6 +1463,7 @@ impl App {
             self.plan_limits = limits;
             self.dirty = true;
         }
+        self.poll_other_limits();
         if self.resort_attention() {
             self.dirty = true;
         }

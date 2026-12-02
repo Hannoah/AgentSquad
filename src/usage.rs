@@ -159,17 +159,25 @@ pub fn reset_in(resets_at: u64, now_secs: u64) -> Option<String> {
 /// The account's limits for the status bar: `5h 77% · 7d 59% left`. A
 /// window running low also says when it resets: `5h 12% (1h05m)`.
 pub fn limits_label(five: Option<Limit>, seven: Option<Limit>, now_secs: u64) -> Option<String> {
-    let parts: Vec<String> = [("5h", five), ("7d", seven)]
+    let wins: Windows = [("5h", five), ("7d", seven)]
         .into_iter()
-        .filter_map(|(tag, l)| {
-            let l = l?;
+        .filter_map(|(t, l)| Some((t, l?)))
+        .collect();
+    windows_label(&wins, now_secs)
+}
+
+/// Same as `limits_label`, for any tagged windows.
+pub fn windows_label(wins: &[(&str, Limit)], now_secs: u64) -> Option<String> {
+    let parts: Vec<String> = wins
+        .iter()
+        .map(|&(tag, l)| {
             let mut s = format!("{tag} {:.0}%", l.left_pct());
             if l.left_pct() < LOW_LEFT_PCT {
                 if let Some(r) = l.resets_at.and_then(|r| reset_in(r, now_secs)) {
                     s.push_str(&format!(" ({r})"));
                 }
             }
-            Some(s)
+            s
         })
         .collect();
     (!parts.is_empty()).then(|| format!("{} left", parts.join(" · ")))
@@ -316,4 +324,230 @@ pub fn status_line_hook(input: &str, cwd: &Path, now_secs: u64) -> String {
     parse(input)
         .map(|u| default_line(&u, now_secs))
         .unwrap_or_default()
+}
+
+// ---- Other agents' plan limits (Codex, Copilot, Muse) ----
+// None of them has a status line hook, so the manager reads what each one
+// leaves on disk (Codex, Copilot) or asks it (Muse), every few minutes.
+
+/// Tagged plan windows: `5h`, `7d`, `mo`.
+pub type Windows = Vec<(&'static str, Limit)>;
+
+/// Agents that report plan limits besides Claude: program stem, bar title.
+pub const OTHER_AGENTS: [(&str, &str); 3] =
+    [("codex", "Codex"), ("copilot", "Copilot"), ("muse", "Muse")];
+
+fn win_tag(mins: f64) -> &'static str {
+    if mins < 1440.0 {
+        "5h"
+    } else if mins <= 10080.0 {
+        "7d"
+    } else {
+        "mo"
+    }
+}
+
+fn home() -> Option<PathBuf> {
+    crate::config::home_dir_string().map(PathBuf::from)
+}
+
+/// The last `n` bytes of a file, as text (the first line may be cut).
+fn tail(path: &Path, n: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(n))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// One Codex rollout line: `payload.rate_limits.{primary,secondary}`.
+pub fn parse_codex_line(line: &str) -> Option<Windows> {
+    if !line.contains("\"rate_limits\"") {
+        return None;
+    }
+    let v = crate::json::parse(line).ok()?;
+    let rl = path(&v, &["payload", "rate_limits"])?;
+    let wins: Windows = ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| {
+            let w = rl.get(k)?;
+            Some((
+                win_tag(num(w.get("window_minutes")).unwrap_or(300.0)),
+                Limit {
+                    used_pct: num(w.get("used_percent"))?.clamp(0.0, 100.0),
+                    resets_at: num(w.get("resets_at"))
+                        .filter(|x| *x >= 0.0)
+                        .map(|x| x as u64),
+                },
+            ))
+        })
+        .collect();
+    (!wins.is_empty()).then_some(wins)
+}
+
+/// Newest limits Codex logged: `$CODEX_HOME/sessions/YYYY/MM/DD/*.jsonl`.
+pub fn codex_limits() -> Option<Windows> {
+    let root = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join(".codex")))?
+        .join("sessions");
+    // Newest day folders first; within a day, newest file first.
+    let sorted_dirs = |p: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        v.sort();
+        v.reverse();
+        v
+    };
+    let mut checked = 0;
+    for y in sorted_dirs(&root) {
+        for m in sorted_dirs(&y) {
+            for d in sorted_dirs(&m) {
+                let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&d)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                    .filter(|(_, p)| p.extension().is_some_and(|x| x == "jsonl"))
+                    .collect();
+                files.sort();
+                for (_, f) in files.into_iter().rev() {
+                    // ponytail: last 256 KiB only; token_count events come every turn.
+                    if let Some(w) = tail(&f, 256 * 1024)
+                        .and_then(|t| t.lines().rev().find_map(parse_codex_line))
+                    {
+                        return Some(w);
+                    }
+                    checked += 1;
+                    if checked >= 20 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's days_from_civil).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `2027-01-01...` -> UNIX seconds at that UTC midnight.
+fn date_secs(s: &str) -> Option<u64> {
+    let mut it = s.get(..10)?.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (it.next()??, it.next()??, it.next()??);
+    u64::try_from(days_from_civil(y, m, d) * 86_400).ok()
+}
+
+/// Copilot CLI's user cache: premium requests left this month. The cache
+/// holds one entry per account; the newest reset date, then snapshot, wins.
+pub fn parse_copilot_cache(text: &str) -> Option<Windows> {
+    let body: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let v = crate::json::parse(&body).ok()?;
+    let str_at = |v: &JsonValue, k: &str| match v.get(k) {
+        Some(JsonValue::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    v.get("copilotUserCache")?
+        .as_object()?
+        .iter()
+        .filter_map(|(_, e)| {
+            let r = e.get("response")?;
+            let p = path(r, &["quota_snapshots", "premium_interactions"])?;
+            if matches!(p.get("unlimited"), Some(JsonValue::Bool(true)))
+                || num(p.get("entitlement")).unwrap_or(0.0) <= 0.0
+            {
+                return None;
+            }
+            let reset = str_at(r, "quota_reset_date_utc");
+            let lim = Limit {
+                used_pct: (100.0 - num(p.get("percent_remaining"))?).clamp(0.0, 100.0),
+                resets_at: date_secs(&reset),
+            };
+            Some(((reset, str_at(p, "timestamp_utc")), lim))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, l)| vec![("mo", l)])
+}
+
+pub fn copilot_limits() -> Option<Windows> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("copilot"))
+        .into_iter()
+        .collect();
+    dirs.extend(home().map(|h| h.join(".cache").join("copilot")));
+    dirs.iter().find_map(|d| {
+        parse_copilot_cache(&fs::read_to_string(d.join("copilot-user-cache.json")).ok()?)
+    })
+}
+
+/// `muse usage --json`: `allowance.window` (the 5-hour-class block) and
+/// `allowance.weekly`, reset times in epoch milliseconds.
+pub fn parse_muse_usage(text: &str) -> Option<Windows> {
+    // The launcher may print an update notice first: take the JSON line.
+    let line = text.lines().find(|l| l.trim_start().starts_with('{'))?;
+    let v = crate::json::parse(line.trim()).ok()?;
+    let a = v.get("allowance")?;
+    let lim = |w: &JsonValue| {
+        Some(Limit {
+            used_pct: num(w.get("usedPercent"))?.clamp(0.0, 100.0),
+            resets_at: num(w.get("resetsAtMs"))
+                .filter(|x| *x >= 0.0)
+                .map(|x| (x / 1000.0) as u64),
+        })
+    };
+    let mut wins = Windows::new();
+    if let Some(w) = a.get("window") {
+        let tag = win_tag(num(w.get("windowDurationMins")).unwrap_or(300.0));
+        wins.extend(lim(w).map(|l| (tag, l)));
+    }
+    if let Some(w) = a.get("weekly") {
+        wins.extend(lim(w).map(|l| ("7d", l)));
+    }
+    (!wins.is_empty()).then_some(wins)
+}
+
+pub fn muse_limits() -> Option<Windows> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "muse"]);
+        c
+    } else {
+        Command::new("muse")
+    };
+    let out = cmd
+        .args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    parse_muse_usage(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Limits for one of `OTHER_AGENTS`.
+pub fn other_limits(agent: &str) -> Option<Windows> {
+    match agent {
+        "codex" => codex_limits(),
+        "copilot" => copilot_limits(),
+        "muse" => muse_limits(),
+        _ => None,
+    }
 }
