@@ -326,16 +326,20 @@ pub fn status_line_hook(input: &str, cwd: &Path, now_secs: u64) -> String {
         .unwrap_or_default()
 }
 
-// ---- Other agents' plan limits (Codex, Copilot, Muse) ----
+// ---- Other agents' plan limits (Codex, Copilot, Muse, agy) ----
 // None of them has a status line hook, so the manager reads what each one
-// leaves on disk (Codex, Copilot) or asks it (Muse), every few minutes.
+// leaves on disk (Codex, Copilot) or asks it (Muse, agy), every few minutes.
 
 /// Tagged plan windows: `5h`, `7d`, `mo`.
 pub type Windows = Vec<(&'static str, Limit)>;
 
 /// Agents that report plan limits besides Claude: program stem, bar title.
-pub const OTHER_AGENTS: [(&str, &str); 3] =
-    [("codex", "Codex"), ("copilot", "Copilot"), ("muse", "Muse")];
+pub const OTHER_AGENTS: [(&str, &str); 4] = [
+    ("codex", "Codex"),
+    ("copilot", "Copilot"),
+    ("muse", "Muse"),
+    ("agy", "agy"),
+];
 
 fn win_tag(mins: f64) -> &'static str {
     if mins < 1440.0 {
@@ -446,11 +450,19 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `2027-01-01...` -> UNIX seconds at that UTC midnight.
+/// `2027-01-01` or `2027-01-01T13:45:45Z` -> UNIX seconds, read as UTC.
 fn date_secs(s: &str) -> Option<u64> {
     let mut it = s.get(..10)?.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, d) = (it.next()??, it.next()??, it.next()??);
-    u64::try_from(days_from_civil(y, m, d) * 86_400).ok()
+    // ponytail: the offset is ignored; every source here writes UTC (`Z`).
+    let tod = s
+        .get(11..19)
+        .and_then(|t| {
+            let mut p = t.split(':').map(|x| x.parse::<i64>().ok());
+            Some(p.next()?? * 3600 + p.next()?? * 60 + p.next()??)
+        })
+        .unwrap_or(0);
+    u64::try_from(days_from_civil(y, m, d) * 86_400 + tod).ok()
 }
 
 /// Copilot CLI's user cache: premium requests left this month. The cache
@@ -542,12 +554,64 @@ pub fn muse_limits() -> Option<Windows> {
     parse_muse_usage(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// `agy -p /usage`: one tab-separated row per model group and window,
+/// `Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-08T13:45:45Z`.
+/// A window keeps its tightest group; a group that never ran reports a
+/// 1970 reset, which `live` later drops.
+pub fn parse_agy_usage(text: &str, now_secs: u64) -> Option<Windows> {
+    let mut wins = Windows::new();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
+        let [_, label, pct, reset] = cols[..] else {
+            continue;
+        };
+        let tag = if label.contains("Five Hour") {
+            "5h"
+        } else if label.contains("Weekly") {
+            "7d"
+        } else {
+            continue;
+        };
+        let Some(left) = pct.trim_end_matches('%').parse::<f64>().ok() else {
+            continue;
+        };
+        let l = Limit {
+            used_pct: (100.0 - left).clamp(0.0, 100.0),
+            resets_at: date_secs(reset),
+        };
+        if live(Some(l), now_secs).is_none() {
+            continue;
+        }
+        match wins.iter_mut().find(|(t, _)| *t == tag) {
+            Some((_, cur)) if cur.used_pct >= l.used_pct => {}
+            Some((_, cur)) => *cur = l,
+            None => wins.push((tag, l)),
+        }
+    }
+    wins.sort_by_key(|(t, _)| *t);
+    (!wins.is_empty()).then_some(wins)
+}
+
+pub fn agy_limits() -> Option<Windows> {
+    let out = Command::new("agy")
+        .args(["-p", "/usage", "--print-timeout", "60s"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    parse_agy_usage(&String::from_utf8_lossy(&out.stdout), now)
+}
+
 /// Limits for one of `OTHER_AGENTS`.
 pub fn other_limits(agent: &str) -> Option<Windows> {
     match agent {
         "codex" => codex_limits(),
         "copilot" => copilot_limits(),
         "muse" => muse_limits(),
+        "agy" => agy_limits(),
         _ => None,
     }
 }

@@ -227,3 +227,31 @@ fn reads_codex_copilot_and_muse_limits() {
         Some("5h 88% · 7d 40% left")
     );
 }
+
+#[test]
+fn reads_agy_usage_table() {
+    let out = "Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-08T13:45:45Z\n\
+Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-02T06:01:20Z\n\
+Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n\
+Claude and GPT models\tFive Hour Limit Remaining\t40%\t2026-12-02T05:00:00Z\n";
+    let now = 1_796_169_600; // 2026-12-02T00:00:00Z
+    let w = parse_agy_usage(out, now).unwrap();
+    // 5h keeps the tighter group; the 1970 row is dropped as stale.
+    assert_eq!(
+        w[0],
+        (
+            "5h",
+            Limit {
+                used_pct: 60.0,
+                resets_at: Some(now + 5 * 3600)
+            }
+        )
+    );
+    assert_eq!(w[1].0, "7d");
+    assert_eq!(w[1].1.used_pct, 20.0);
+    assert_eq!(
+        w[1].1.resets_at,
+        Some(now + 6 * 86_400 + 13 * 3600 + 45 * 60 + 45)
+    );
+    assert!(parse_agy_usage("Fetching...\n", now).is_none());
+}
