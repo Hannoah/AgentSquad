@@ -334,11 +334,12 @@ pub fn status_line_hook(input: &str, cwd: &Path, now_secs: u64) -> String {
 pub type Windows = Vec<(&'static str, Limit)>;
 
 /// Agents that report plan limits besides Claude: program stem, bar title.
-pub const OTHER_AGENTS: [(&str, &str); 4] = [
+pub const OTHER_AGENTS: [(&str, &str); 5] = [
     ("codex", "Codex"),
     ("copilot", "Copilot"),
     ("muse", "Muse"),
     ("agy", "agy"),
+    ("gemini", "Gemini"),
 ];
 
 fn win_tag(mins: f64) -> &'static str {
@@ -611,7 +612,8 @@ pub fn other_limits(agent: &str) -> Option<Windows> {
         "codex" => codex_limits(),
         "copilot" => copilot_limits(),
         "muse" => muse_limits(),
-        "agy" => agy_limits(),
+        // ponytail: agy is the Gemini CLI; one account, one quota.
+        "agy" | "gemini" => agy_limits(),
         _ => None,
     }
 }
