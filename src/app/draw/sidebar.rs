@@ -115,7 +115,8 @@ impl App {
         let collapsed = self.sidebar_collapsed;
         let inner_w = (panel.width as usize).saturating_sub(2);
         let mut items: Vec<ListItem> = Vec::new();
-        let mut targets: Vec<Option<usize>> = Vec::new();
+        let mut targets = std::mem::take(&mut self.row_targets);
+        targets.clear();
         let mut sel_row: Option<usize> = None;
         let mut n = 0;
         let running: Vec<bool> = self
@@ -199,73 +200,6 @@ impl App {
                 } else {
                     self.rank_prefixes.get(pi).map(String::as_str).unwrap_or("")
                 };
-                let pin = if p.pinned { "*" } else { "" };
-                let retry = if p.kind == Kind::Service && p.restart_on_crash {
-                    "~"
-                } else {
-                    ""
-                };
-                // Project names and live program names come from folders and
-                // processes: strip control characters so a crafted name
-                // cannot inject escape sequences into the outer terminal.
-                let shown =
-                    sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
-                let shown_name: &str = &shown;
-                let mut detail = String::new();
-                if !is_running && status != "Stopped" {
-                    detail.push(' ');
-                    detail.push_str(status);
-                }
-                if is_running {
-                    if let Some(s) = sess {
-                        if let Some(u) = s.usage {
-                            if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
-                                detail.push_str(" · !MEM");
-                            }
-                        }
-                        if p.kind == Kind::Agent {
-                            let quiet = s.last_output.map(|t| t.elapsed().as_secs());
-                            if let Some(note) = idle_note(s.phase(), quiet) {
-                                detail.push_str(" · ");
-                                detail.push_str(&note);
-                            } else if s.phase() == AgentPhase::Done && !s.acked {
-                                detail.push_str(" · new");
-                            }
-                            if let Some(note) = s
-                                .claude_usage
-                                .as_ref()
-                                .and_then(|(u, _)| crate::usage::sidebar_note(u))
-                            {
-                                detail.push_str(" · ");
-                                detail.push_str(&note);
-                            }
-                        }
-                        if let Some(started) = s.started {
-                            detail.push(' ');
-                            detail.push_str(&uptime_label(started.elapsed().as_secs()));
-                        }
-                        if let Some(u) = s.usage {
-                            detail.push_str(" · ");
-                            detail.push_str(&usage_label(u));
-                        }
-                    }
-                }
-                if let Some(b) = self.branch_of(pi) {
-                    detail.push_str(" ⎇");
-                    detail.push_str(b);
-                }
-                if k == Kind::Service && !is_bare_shell(&p.command) {
-                    detail.push(' ');
-                    detail.push_str(&p.command.join(" "));
-                } else if let Some(tag) = agent_tag(p) {
-                    detail.push(' ');
-                    detail.push_str(tag);
-                }
-                if let Some((host, _)) = remote(&p.path) {
-                    let short_host = host.rsplit('@').next().unwrap_or(host);
-                    detail.push_str(&format!(" @{short_host}"));
-                }
-                let detail = sanitize_chrome_line(&detail);
                 let mark = if Some(pi) == sel_pi { "▎" } else { " " };
                 let row_style = if Some(pi) == sel_pi {
                     selected_row_style()
@@ -394,6 +328,18 @@ impl App {
                     });
                     continue;
                 }
+                let pin = if p.pinned { "*" } else { "" };
+                let retry = if p.kind == Kind::Service && p.restart_on_crash {
+                    "~"
+                } else {
+                    ""
+                };
+                // Project names and live program names come from folders and
+                // processes: strip control characters so a crafted name
+                // cannot inject escape sequences into the outer terminal.
+                let shown =
+                    sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
+                let shown_name: &str = &shown;
                 let prefix = format!("{mark}{n} ");
                 let status_full = if let Some(ph) = agent_phase {
                     ph.icon(self.tick).0
@@ -408,6 +354,65 @@ impl App {
                     width(&status_full),
                     width(shown_name),
                 );
+                let detail_fit = if detail_w > 0 {
+                    let mut detail = String::new();
+                    if !is_running && status != "Stopped" {
+                        detail.push(' ');
+                        detail.push_str(status);
+                    }
+                    if is_running {
+                        if let Some(s) = sess {
+                            if let Some(u) = s.usage {
+                                if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
+                                    detail.push_str(" · !MEM");
+                                }
+                            }
+                            if p.kind == Kind::Agent {
+                                let quiet = s.last_output.map(|t| t.elapsed().as_secs());
+                                if let Some(note) = idle_note(s.phase(), quiet) {
+                                    detail.push_str(" · ");
+                                    detail.push_str(&note);
+                                } else if s.phase() == AgentPhase::Done && !s.acked {
+                                    detail.push_str(" · new");
+                                }
+                                if let Some(note) = s
+                                    .claude_usage
+                                    .as_ref()
+                                    .and_then(|(u, _)| crate::usage::sidebar_note(u))
+                                {
+                                    detail.push_str(" · ");
+                                    detail.push_str(&note);
+                                }
+                            }
+                            if let Some(started) = s.started {
+                                detail.push(' ');
+                                detail.push_str(&uptime_label(started.elapsed().as_secs()));
+                            }
+                            if let Some(u) = s.usage {
+                                detail.push_str(" · ");
+                                detail.push_str(&usage_label(u));
+                            }
+                        }
+                    }
+                    if let Some(b) = self.branch_of(pi) {
+                        detail.push_str(" ⎇");
+                        detail.push_str(b);
+                    }
+                    if k == Kind::Service && !is_bare_shell(&p.command) {
+                        detail.push(' ');
+                        detail.push_str(&p.command.join(" "));
+                    } else if let Some(tag) = agent_tag(p) {
+                        detail.push(' ');
+                        detail.push_str(tag);
+                    }
+                    if let Some((host, _)) = remote(&p.path) {
+                        let short_host = host.rsplit('@').next().unwrap_or(host);
+                        detail.push_str(&format!(" @{short_host}"));
+                    }
+                    fit(&sanitize_chrome_line(&detail), detail_w)
+                } else {
+                    String::new()
+                };
                 // Tree lines recede; the star and the name keep the row's colors.
                 let name_fit = fit(shown_name, name_w);
                 let lines_w = tree.chars().take_while(|&c| c != '★').count();
@@ -431,7 +436,7 @@ impl App {
                             row_name_style(Some(pi) == sel_pi, status, p.kind)
                         },
                     ),
-                    Span::styled(fit(&detail, detail_w), detail_style),
+                    Span::styled(detail_fit, detail_style),
                 ]));
                 // Selection is a full-width reversed bar, not just the text.
                 items.push(if Some(pi) == sel_pi {
@@ -600,7 +605,7 @@ impl App {
             ));
             block = block.title_top(Line::from(right_spans).right_aligned());
             // Waiting questions stay readable when their rows scroll away.
-            if let Some(note) = waiting_summary(&self.waiting_list(), usize::from(panel.width)) {
+            if let Some(note) = self.waiting_summary_text(usize::from(panel.width)) {
                 block = block.title_bottom(Line::from(Span::styled(
                     note,
                     Style::default()

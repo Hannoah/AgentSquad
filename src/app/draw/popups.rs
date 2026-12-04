@@ -16,10 +16,11 @@ impl App {
         };
         let (left_col, right_col) = history_cols(popup);
         g.wrap_w.set(right_col.width.saturating_sub(1));
-        let scroll = g.scroll.min(g.max_scroll());
         let line_count = g.rows();
+        let max_scroll = line_count.saturating_sub(1).min(u16::MAX as usize) as u16;
+        let scroll = g.scroll.min(max_scroll);
         let pct_note = (line_count > usize::from(right_col.height)).then(|| {
-            let max_s = g.max_scroll().max(1);
+            let max_s = max_scroll.max(1);
             let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
             format!(" {pct}% ")
         });
@@ -147,7 +148,7 @@ impl App {
             scrollbar(
                 f,
                 popup,
-                usize::from(g.max_scroll()).saturating_add(1),
+                usize::from(max_scroll).saturating_add(1),
                 usize::from(scroll),
             );
         }
@@ -420,10 +421,11 @@ impl App {
         };
         let (left_col, right_col) = history_cols(popup);
         h.wrap_w.set(right_col.width.saturating_sub(1)); // less the left border
-        let scroll = h.scroll.min(h.max_scroll());
         let line_count = h.rows();
+        let max_scroll = line_count.saturating_sub(1).min(u16::MAX as usize) as u16;
+        let scroll = h.scroll.min(max_scroll);
         let pct_note = (line_count > usize::from(right_col.height)).then(|| {
-            let max_s = h.max_scroll().max(1);
+            let max_s = max_scroll.max(1);
             let pct = (u32::from(scroll) * 100 / u32::from(max_s)).min(100);
             format!(" {pct}% ")
         });
@@ -502,7 +504,7 @@ impl App {
             scrollbar(
                 f,
                 popup,
-                usize::from(h.max_scroll()).saturating_add(1),
+                usize::from(max_scroll).saturating_add(1),
                 usize::from(scroll),
             );
         }
@@ -754,6 +756,18 @@ impl App {
         if total > inner_h {
             scrollbar(f, popup, max_scroll + 1, usize::from(scroll));
         }
+    }
+
+    /// True when any confirmation modal is open.
+    pub(crate) fn has_confirm_modal(&self) -> bool {
+        self.confirm_stop.is_some()
+            || self.confirm_remove.is_some()
+            || self.confirm_merge.is_some()
+            || self.confirm_restart.is_some()
+            || self.confirm_quit
+            || self.confirm_start_all
+            || self.confirm_update
+            || self.confirm_apply
     }
 
     /// The confirmation popups that are open, in the order a click outside

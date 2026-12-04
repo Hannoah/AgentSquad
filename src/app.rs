@@ -188,6 +188,16 @@ pub(crate) struct QuickReply {
     pub(crate) input: LineInput,
 }
 
+pub(crate) struct MeasureReq {
+    pub(crate) roots: Vec<(usize, u32)>,
+    pub(crate) branch_paths: Vec<std::path::PathBuf>,
+}
+
+pub(crate) struct MeasureReply {
+    pub(crate) measurement: Measurement,
+    pub(crate) branches: Option<HashMap<std::path::PathBuf, Option<String>>>,
+}
+
 /// Live Git status & diff viewer (`g`) for one project.
 pub(crate) struct GitView {
     pub(crate) pi: usize,
@@ -199,6 +209,7 @@ pub(crate) struct GitView {
     pub(crate) scroll: u16,
     pub(crate) diff: String,
     pub(crate) wrap_w: std::cell::Cell<u16>,
+    cached_rows: std::cell::Cell<(u16, usize)>,
     /// The file list is being read; `branch`/`files` are the previous ones.
     pub(crate) refreshing: bool,
     /// The picked file's diff is being read; `diff` is the previous one.
@@ -301,6 +312,7 @@ impl GitView {
             scroll: 0,
             diff: String::new(),
             wrap_w: std::cell::Cell::new(u16::MAX),
+            cached_rows: std::cell::Cell::new((0, 0)),
             refreshing: false,
             loading_diff: false,
             status_req: 0,
@@ -367,6 +379,7 @@ impl GitView {
                         self.diff_req += 1;
                         self.loading_diff = false;
                         self.diff = diff.1;
+                        self.cached_rows.set((0, 0));
                         self.scroll = 0;
                     } else {
                         self.load();
@@ -376,6 +389,7 @@ impl GitView {
                 GitReply::Diff { req, diff } if req == self.diff_req => {
                     self.loading_diff = false;
                     self.diff = diff.1;
+                    self.cached_rows.set((0, 0));
                     self.scroll = 0;
                     changed = true;
                 }
@@ -394,7 +408,14 @@ impl GitView {
     }
 
     pub(crate) fn rows(&self) -> usize {
-        wrapped_rows(&self.diff, self.wrap_w.get())
+        let w = self.wrap_w.get();
+        let (cw, cr) = self.cached_rows.get();
+        if cw == w && w != 0 {
+            return cr;
+        }
+        let n = wrapped_rows(&self.diff, w);
+        self.cached_rows.set((w, n));
+        n
     }
 
     pub(crate) fn max_scroll(&self) -> u16 {
@@ -536,8 +557,14 @@ impl App {
     /// for the other agents that have a running session.
     fn poll_other_limits(&mut self) {
         while let Ok((agent, wins)) = self.other_limits_rx.try_recv() {
-            self.other_limits.insert(agent, wins);
-            self.dirty = true;
+            self.other_limits_inflight.remove(&agent);
+            if let Some(w) = wins {
+                if agent == "agy" {
+                    self.other_limits.insert("gemini".to_string(), w.clone());
+                }
+                self.other_limits.insert(agent, w);
+                self.dirty = true;
+            }
         }
         if self
             .other_limits_at
@@ -549,6 +576,7 @@ impl App {
             .filter(|&pi| matches!(self.sessions.get(pi), Some(Some(s)) if s.status.is_running()))
             .filter_map(|pi| self.agent_stem(pi))
             .filter(|a| crate::usage::OTHER_AGENTS.iter().any(|(s, _)| s == a))
+            .map(|a| if a == "gemini" { "agy".to_string() } else { a })
             .collect();
         agents.sort();
         agents.dedup();
@@ -557,28 +585,14 @@ impl App {
         }
         self.other_limits_at = Some(Instant::now());
         for agent in agents {
+            if !self.other_limits_inflight.insert(agent.clone()) {
+                continue;
+            }
             let tx = self.other_limits_tx.clone();
             std::thread::spawn(move || {
-                if let Some(w) = crate::usage::other_limits(&agent) {
-                    let _ = tx.send((agent, w));
-                }
+                let w = crate::usage::other_limits(&agent);
+                let _ = tx.send((agent, w));
             });
-        }
-    }
-
-    /// Re-read every local project's branch; marks the screen dirty when one
-    /// changed (an agent switched branches).
-    pub(crate) fn refresh_branches(&mut self) {
-        self.branches_at = Some(Instant::now());
-        let mut fresh = HashMap::new();
-        for p in &self.cfg.projects {
-            if remote(&p.path).is_none() && !fresh.contains_key(&p.path) {
-                fresh.insert(p.path.clone(), crate::worktree::head_branch(&p.path));
-            }
-        }
-        if fresh != self.branches {
-            self.branches = fresh;
-            self.dirty = true;
         }
     }
 
@@ -636,8 +650,8 @@ pub(crate) struct App {
     pub(crate) sys: SysUsage,
     // Measuring walks the process table, so it runs on its own thread and
     // the UI only ever does a non-blocking `try_recv` for the result.
-    pub(crate) req_tx: mpsc::Sender<Vec<(usize, u32)>>,
-    pub(crate) res_rx: mpsc::Receiver<Measurement>,
+    pub(crate) req_tx: mpsc::Sender<MeasureReq>,
+    pub(crate) res_rx: mpsc::Receiver<MeasureReply>,
     pub(crate) last_sample: Instant,
     pub(crate) sampling: bool,
     // Self-update: the check runs on a worker so it can never delay startup.
@@ -652,8 +666,9 @@ pub(crate) struct App {
     /// Codex/Copilot/Muse plan limits by program stem, polled on a worker
     /// for the agents that have a running session.
     pub(crate) other_limits: HashMap<String, crate::usage::Windows>,
-    pub(crate) other_limits_rx: mpsc::Receiver<(String, crate::usage::Windows)>,
-    pub(crate) other_limits_tx: mpsc::Sender<(String, crate::usage::Windows)>,
+    pub(crate) other_limits_rx: mpsc::Receiver<(String, Option<crate::usage::Windows>)>,
+    pub(crate) other_limits_tx: mpsc::Sender<(String, Option<crate::usage::Windows>)>,
+    pub(crate) other_limits_inflight: std::collections::HashSet<String>,
     pub(crate) other_limits_at: Option<Instant>,
     /// Branch checked out per project folder (read from `.git/HEAD`), and
     /// when it was last read.
@@ -774,11 +789,29 @@ impl App {
             initial,
             load_last_project().as_deref(),
         );
-        let (req_tx, req_rx) = mpsc::channel::<Vec<(usize, u32)>>();
-        let (res_tx, res_rx) = mpsc::channel::<Measurement>();
+        let (req_tx, req_rx) = mpsc::channel::<MeasureReq>();
+        let (res_tx, res_rx) = mpsc::channel::<MeasureReply>();
         thread::spawn(move || {
-            for roots in req_rx {
-                if res_tx.send(measure(&roots)).is_err() {
+            let mut label_cache = HashMap::new();
+            for req in req_rx {
+                let measurement = measure_with_cache(&req.roots, &mut label_cache);
+                let branches = if req.branch_paths.is_empty() {
+                    None
+                } else {
+                    let mut map = HashMap::with_capacity(req.branch_paths.len());
+                    for path in req.branch_paths {
+                        let b = crate::worktree::head_branch(&path);
+                        map.insert(path, b);
+                    }
+                    Some(map)
+                };
+                if res_tx
+                    .send(MeasureReply {
+                        measurement,
+                        branches,
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -842,6 +875,7 @@ impl App {
             other_limits: HashMap::new(),
             other_limits_rx,
             other_limits_tx,
+            other_limits_inflight: std::collections::HashSet::new(),
             other_limits_at: None,
             branches: HashMap::new(),
             branches_at: None,
@@ -1128,6 +1162,24 @@ impl App {
         if !self.starting.is_empty() {
             return true;
         }
+        if self.zoom && self.mode == Mode::Focus {
+            let Some(&pi) = self.order.get(self.selected) else {
+                return false;
+            };
+            return self
+                .sessions
+                .get(pi)
+                .and_then(|o| o.as_ref())
+                .is_some_and(|s| {
+                    s.status.is_running()
+                        && (self
+                            .cfg
+                            .projects
+                            .get(pi)
+                            .is_some_and(|p| p.kind == Kind::Service)
+                            || s.last_phase == AgentPhase::Working)
+                });
+        }
         self.sessions.iter().enumerate().any(|(pi, slot)| {
             slot.as_ref().is_some_and(|s| {
                 s.status.is_running()
@@ -1403,14 +1455,30 @@ impl App {
         if self.git_view.as_mut().is_some_and(GitView::poll) {
             self.dirty = true;
         }
-        while let Ok(m) = self.res_rx.try_recv() {
+        while let Ok(reply) = self.res_rx.try_recv() {
             self.sampling = false;
+            let m = reply.measurement;
+            let prev_sys = self.sys.summary();
+            let mut telemetry_changed = false;
+            if let Some(fresh) = reply.branches {
+                if fresh != self.branches {
+                    self.branches = fresh;
+                    telemetry_changed = true;
+                }
+            }
             if let Some(snap) = m.sys {
                 self.sys.apply(snap);
+                if self.sys.summary() != prev_sys {
+                    telemetry_changed = true;
+                }
             }
             for (pi, pid, cpu_time, mem) in m.procs {
                 if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                    let prev_usage = s.usage;
                     s.apply_usage(pid, cpu_time, mem, m.at, self.cores);
+                    if s.usage != prev_usage {
+                        telemetry_changed = true;
+                    }
                     let limit = self.cfg.mem_limit_bytes();
                     if let Some(u) = s.usage {
                         if over_mem_limit(u, limit) && !s.mem_warned {
@@ -1424,6 +1492,7 @@ impl App {
                                 ),
                                 Notice::Warn,
                             );
+                            telemetry_changed = true;
                         } else if u.mem < limit / 10 * 9 {
                             s.mem_warned = false; // re-arm once it drops well below
                         }
@@ -1432,12 +1501,21 @@ impl App {
             }
             for (pi, pid, label) in m.labels {
                 if let Some(Some(s)) = self.sessions.get_mut(pi) {
+                    let prev_fg = s.fg_name.clone();
                     s.apply_label(pid, label);
+                    if s.fg_name != prev_fg {
+                        telemetry_changed = true;
+                    }
                 }
             }
-            self.dirty = true;
+            if telemetry_changed {
+                self.dirty = true;
+            }
         }
-        if !self.sampling && self.last_sample.elapsed() >= SAMPLE_EVERY {
+        let branches_due = self
+            .branches_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
+        if !self.sampling && (self.last_sample.elapsed() >= SAMPLE_EVERY || branches_due) {
             let mut roots = Vec::new();
             for (pi, slot) in self.sessions.iter_mut().enumerate() {
                 if let Some(s) = slot {
@@ -1447,7 +1525,26 @@ impl App {
                     }
                 }
             }
-            if self.req_tx.send(roots).is_ok() {
+            let branch_paths = if branches_due {
+                self.branches_at = Some(Instant::now());
+                let mut seen = std::collections::HashSet::new();
+                self.cfg
+                    .projects
+                    .iter()
+                    .filter(|p| remote(&p.path).is_none() && seen.insert(p.path.clone()))
+                    .map(|p| p.path.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if self
+                .req_tx
+                .send(MeasureReq {
+                    roots,
+                    branch_paths,
+                })
+                .is_ok()
+            {
                 self.sampling = true;
             }
             self.last_sample = Instant::now();
@@ -1464,15 +1561,6 @@ impl App {
             self.dirty = true;
         }
         self.poll_other_limits();
-        if self.resort_attention() {
-            self.dirty = true;
-        }
-        if self
-            .branches_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
-        {
-            self.refresh_branches();
-        }
         while let Ok(done) = self.wt_rx.try_recv() {
             self.finish_worktree(done);
             self.dirty = true;
@@ -1534,99 +1622,109 @@ impl App {
             }
             self.dirty = true;
         }
-        for (pi, slot) in self.sessions.iter_mut().enumerate() {
-            if let Some(s) = slot {
-                if let Some(note) = s.ledger_note.take() {
-                    self.message = note;
+        let sel_pi = self.order.get(self.selected).copied();
+        let drain_deadline = Instant::now() + Duration::from_millis(12);
+        let mut sessions_changed = false;
+        // Drain the selected session first so interactive echo never starves
+        // behind background floods.
+        let order_pis = sel_pi
+            .into_iter()
+            .chain((0..self.sessions.len()).filter(move |&pi| Some(pi) != sel_pi));
+        for pi in order_pis {
+            let Some(s) = self.sessions[pi].as_mut() else {
+                continue;
+            };
+            if let Some(note) = s.ledger_note.take() {
+                self.message = note;
+                self.dirty = true;
+            }
+            let was_running = s.status.is_running();
+            let phase_before = s.phase();
+            let changed = s.update_with_budget(drain_deadline);
+            // Output from a background session only shows in the sidebar
+            // icon (the 200 ms spinner clock redraws the rest), so skip the
+            // frame unless that icon or the status changed.
+            let selected = sel_pi == Some(pi);
+            let phase_now = s.phase();
+            // Opening a finished task counts as seeing it; new work resets it.
+            let acked = phase_now == AgentPhase::Done && (s.acked || selected);
+            let ack_changed = acked != s.acked;
+            self.dirty |= ack_changed;
+            s.acked = acked;
+            let status_changed = phase_now != phase_before || s.status.is_running() != was_running;
+            self.dirty |= status_changed || (changed && selected);
+            sessions_changed |= changed || status_changed || ack_changed;
+            if changed {
+                if let Some(qr) = self.quick_reply.as_mut().filter(|q| q.pi == pi) {
+                    qr.tail = s.tail_lines_snapshot(10);
                     self.dirty = true;
                 }
-                let was_running = s.status.is_running();
-                let phase_before = s.phase();
-                let changed = s.update();
-                // Output from a background session only shows in the sidebar
-                // icon (the 200 ms spinner clock redraws the rest), so skip the
-                // frame unless that icon or the status changed.
-                let selected = self.order.get(self.selected) == Some(&pi);
-                let phase_now = s.phase();
-                // Opening a finished task counts as seeing it; new work resets it.
-                let acked = phase_now == AgentPhase::Done && (s.acked || selected);
-                self.dirty |= acked != s.acked;
-                s.acked = acked;
-                self.dirty |= phase_now != phase_before
-                    || s.status.is_running() != was_running
-                    || (changed && selected);
-                if changed {
-                    if let Some(qr) = self.quick_reply.as_mut().filter(|q| q.pi == pi) {
-                        qr.tail = s.tail_lines_snapshot(10);
-                        self.dirty = true;
-                    }
-                }
-                if self.cfg.projects[pi].kind == Kind::Agent && phase_now != s.last_phase {
-                    // No bell for the session you are typing into.
-                    let watching = selected && self.mode == Mode::Focus;
-                    self.bell |= !watching && rings_bell(phase_now);
-                    // A finished task is reported to the commander's REPORTS.md.
-                    if phase_now == AgentPhase::Done && s.last_phase == AgentPhase::Working {
-                        // Agents without hooks get the Stop hook's reminder typed in.
-                        // A bare shell would run the text as a command, unless an
-                        // agent CLI started at its prompt holds the foreground.
-                        let cmd = &self.cfg.projects[pi].command;
-                        if !is_bare_shell(cmd) || s.fg_name.as_deref().is_some_and(is_agent_cli) {
-                            if let Some(dir) = s.nudge_check_dir() {
-                                let tx = self.nudge_tx.clone();
-                                let name = self.cfg.projects[pi].name.clone();
-                                thread::spawn(move || {
-                                    if ledger::unrecorded(&dir) {
-                                        let _ = tx.send(name);
-                                    }
-                                });
-                            }
-                        }
-                        let projects = &self.cfg.projects;
-                        if let Some(c) = superior(projects, pi) {
-                            ledger::report(
-                                &projects[c].path,
-                                &projects[pi].path,
-                                &projects[pi].name,
-                                &projects[c].name,
-                            );
+            }
+            if self.cfg.projects[pi].kind == Kind::Agent && phase_now != s.last_phase {
+                // No bell for the session you are typing into.
+                let watching = selected && self.mode == Mode::Focus;
+                self.bell |= !watching && rings_bell(phase_now);
+                // A finished task is reported to the commander's REPORTS.md.
+                if phase_now == AgentPhase::Done && s.last_phase == AgentPhase::Working {
+                    // Agents without hooks get the Stop hook's reminder typed in.
+                    // A bare shell would run the text as a command, unless an
+                    // agent CLI started at its prompt holds the foreground.
+                    let cmd = &self.cfg.projects[pi].command;
+                    if !is_bare_shell(cmd) || s.fg_name.as_deref().is_some_and(is_agent_cli) {
+                        if let Some(dir) = s.nudge_check_dir() {
+                            let tx = self.nudge_tx.clone();
+                            let name = self.cfg.projects[pi].name.clone();
+                            thread::spawn(move || {
+                                if ledger::unrecorded(&dir) {
+                                    let _ = tx.send(name);
+                                }
+                            });
                         }
                     }
-                    // The work history: squad files it once a task completes (not on intermediate questions).
-                    if phase_now == AgentPhase::Working {
-                        s.work_started.get_or_insert_with(SystemTime::now);
-                    } else if phase_now == AgentPhase::Done
-                        || (phase_now == AgentPhase::Idle && s.last_phase == AgentPhase::Working)
-                    {
-                        file_history(s, &self.cfg.projects[pi], "task complete".into());
+                    let projects = &self.cfg.projects;
+                    if let Some(c) = superior(projects, pi) {
+                        ledger::report(
+                            &projects[c].path,
+                            &projects[pi].path,
+                            &projects[pi].name,
+                            &projects[c].name,
+                        );
                     }
-                    s.last_phase = phase_now;
                 }
-                let label = s.status.label();
-                if was_running
-                    && !s.status.is_running()
-                    && self.cfg.projects[pi].kind == Kind::Agent
+                // The work history: squad files it once a task completes (not on intermediate questions).
+                if phase_now == AgentPhase::Working {
+                    s.work_started.get_or_insert_with(SystemTime::now);
+                } else if phase_now == AgentPhase::Done
+                    || (phase_now == AgentPhase::Idle && s.last_phase == AgentPhase::Working)
                 {
-                    file_history(
-                        s,
-                        &self.cfg.projects[pi],
-                        format!("session ended ({label})"),
-                    );
+                    file_history(s, &self.cfg.projects[pi], "task complete".into());
                 }
-                if let Some(note) = exit_notice(
-                    &self.cfg.projects[pi].name,
-                    was_running,
-                    &label,
-                    &mut s.announced_exit,
-                ) {
-                    self.message = (note, exit_notice_kind(&label));
-                    // Typing into a dead terminal does nothing: hand the keyboard
-                    // back to the manager so Enter can restart it.
-                    if self.mode == Mode::Focus && self.order.get(self.selected) == Some(&pi) {
-                        self.mode = Mode::Manager;
-                    }
+                s.last_phase = phase_now;
+            }
+            let label = s.status.label();
+            if was_running && !s.status.is_running() && self.cfg.projects[pi].kind == Kind::Agent {
+                file_history(
+                    s,
+                    &self.cfg.projects[pi],
+                    format!("session ended ({label})"),
+                );
+            }
+            if let Some(note) = exit_notice(
+                &self.cfg.projects[pi].name,
+                was_running,
+                &label,
+                &mut s.announced_exit,
+            ) {
+                self.message = (note, exit_notice_kind(&label));
+                // Typing into a dead terminal does nothing: hand the keyboard
+                // back to the manager so Enter can restart it.
+                if self.mode == Mode::Focus && sel_pi == Some(pi) {
+                    self.mode = Mode::Manager;
                 }
             }
+        }
+        if self.attention_sort && (sessions_changed || self.dirty) && self.resort_attention() {
+            self.dirty = true;
         }
         self.auto_restart_crashed();
     }
@@ -1637,6 +1735,15 @@ impl App {
     /// session slot still sitting in the manager qualifies, and a session
     /// that stays up breaks the streak.
     fn auto_restart_crashed(&mut self) {
+        if self.auto_restarts.is_empty()
+            && !self
+                .cfg
+                .projects
+                .iter()
+                .any(|p| p.kind == Kind::Service && p.restart_on_crash)
+        {
+            return;
+        }
         let mut start: Vec<(usize, u8)> = Vec::new();
         let mut give_up: Vec<usize> = Vec::new();
         let projects = &self.cfg.projects;
@@ -1755,23 +1862,24 @@ impl App {
             .and_then(|&pi| self.sessions.get(pi))
             .and_then(Option::as_ref)
             .is_some_and(|s| s.is_active(Duration::from_millis(1500)));
+        let has_running = self
+            .sessions
+            .iter()
+            .flatten()
+            .any(|s| s.status.is_running());
         if recently_active
-            || self.sampling
+            || (self.sampling && has_running)
             || self.updating
             || self.dirty
             || !self.starting.is_empty()
             || self.git_view.as_ref().is_some_and(GitView::busy)
         {
             Duration::from_millis(10)
+        } else if self.sampling {
+            Duration::from_millis(50)
         } else if self.has_active_spinner() {
             Duration::from_millis(40)
-        } else if self.message.0 != self.hints
-            || self
-                .sessions
-                .iter()
-                .flatten()
-                .any(|s| s.status.is_running())
-        {
+        } else if self.message.0 != self.hints || has_running {
             Duration::from_millis(150)
         } else {
             Duration::from_millis(200)
@@ -2060,6 +2168,7 @@ pub(crate) struct History {
     text: String,
     /// Columns the text is wrapped to, as last drawn.
     wrap_w: std::cell::Cell<u16>,
+    cached_rows: std::cell::Cell<(u16, usize)>,
     /// Seconds local time is ahead of UTC, for the list's time labels.
     offset: i64,
 }
@@ -2078,6 +2187,7 @@ impl History {
             scroll: 0,
             text: String::new(),
             wrap_w: std::cell::Cell::new(u16::MAX),
+            cached_rows: std::cell::Cell::new((0, 0)),
             offset: utc_offset_secs(),
         };
         h.load();
@@ -2088,6 +2198,7 @@ impl History {
     }
     fn load(&mut self) {
         self.scroll = 0;
+        self.cached_rows.set((0, 0));
         self.text = self.current().map_or_else(String::new, |(_, p)| {
             let t = std::fs::read_to_string(p).unwrap_or_else(|e| format!("Cannot read: {e}"));
             // Agent-written files are untrusted terminal input: strip control
@@ -2116,7 +2227,14 @@ impl History {
     // ponytail: counts column wrapping; word wrap can add a row or two, well
     // inside the page that is still on screen at the last scroll position.
     fn rows(&self) -> usize {
-        wrapped_rows(&self.text, self.wrap_w.get())
+        let w = self.wrap_w.get();
+        let (cw, cr) = self.cached_rows.get();
+        if cw == w && w != 0 {
+            return cr;
+        }
+        let n = wrapped_rows(&self.text, w);
+        self.cached_rows.set((w, n));
+        n
     }
     fn max_scroll(&self) -> u16 {
         self.rows().saturating_sub(1).min(u16::MAX as usize) as u16
@@ -2178,8 +2296,13 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
     app.resume = resume;
     let mut ime = crate::ime::ImeGuard::new();
     let mut title = String::new();
+    let mut area = terminal.size()?;
+    let mut need_size = false;
     loop {
-        let area = terminal.size()?;
+        if need_size {
+            area = terminal.size()?;
+            need_size = false;
+        }
         // One resize per pass, however many resize events a window drag sent.
         let (rows, cols) = app.pane_size(area);
         if (rows, cols) != app.pane {
@@ -2218,7 +2341,10 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
         loop {
             match event::read()? {
                 // The next pass sees the new size and resizes the sessions once.
-                Event::Resize(_, _) => app.dirty = true,
+                Event::Resize(_, _) => {
+                    app.dirty = true;
+                    need_size = true;
+                }
                 Event::Paste(data) => app.on_paste(data),
                 Event::Mouse(m) => app.on_mouse(m, area, rows, cols),
                 Event::Key(k) if k.kind != KeyEventKind::Release => app.on_key(k, rows, cols),

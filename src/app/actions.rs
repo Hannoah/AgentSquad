@@ -118,7 +118,11 @@ impl App {
         if let (true, Some(pi)) = (removed, pi) {
             match persist_remove(name) {
                 Ok(()) => {
-                    remove_project(&mut self.cfg.projects, &mut self.sessions, pi);
+                    if let Some((_, Some(sess))) =
+                        remove_project_slot(&mut self.cfg.projects, &mut self.sessions, pi)
+                    {
+                        stop_in_background(sess);
+                    }
                     self.refresh_prefixes();
                     self.refresh_filter();
                     ledger::write_rosters(&self.cfg.projects);
@@ -603,7 +607,7 @@ impl App {
                     .sessions
                     .get_mut(pi)
                     .and_then(|o| o.as_mut())
-                    .map(|s| s.search_scrollback(&query).len())
+                    .map(|s| s.count_scrollback_matches(&query))
                     .unwrap_or(0);
                 if n > 0 {
                     hits.push(GHit { pi, count: n });
@@ -973,7 +977,13 @@ impl App {
                         Ok(()) => {
                             self.stop_slot(pi, "project removed");
                             let gone =
-                                remove_project(&mut self.cfg.projects, &mut self.sessions, pi);
+                                remove_project_slot(&mut self.cfg.projects, &mut self.sessions, pi)
+                                    .map(|(p, slot)| {
+                                        if let Some(sess) = slot {
+                                            stop_in_background(sess);
+                                        }
+                                        p
+                                    });
                             // A worktree squad made goes too, unless it holds
                             // changes (git refuses) or another project uses it.
                             if let Some(path) =
@@ -1216,22 +1226,37 @@ impl App {
             .collect()
     }
 
-    /// `(name, question)` for agents waiting on input, in sidebar order,
-    /// for the sidebar's bottom strip.
-    pub(crate) fn waiting_list(&self) -> Vec<(String, String)> {
-        self.waiting_projects()
-            .into_iter()
-            .filter_map(|pi| {
-                let p = self.cfg.projects.get(pi)?;
-                let q = self
-                    .sessions
-                    .get(pi)
-                    .and_then(|o| o.as_ref())
-                    .and_then(|s| s.prompt_hint.clone())
-                    .unwrap_or_else(|| "Awaiting orders".to_string());
-                Some((p.name.clone(), q))
-            })
-            .collect()
+    /// Zero-allocation summary of agents waiting on input for the sidebar strip.
+    pub(crate) fn waiting_summary_text(&self, w: usize) -> Option<String> {
+        if w < 14 {
+            return None;
+        }
+        let mut first: Option<(&str, &str)> = None;
+        let mut count = 0usize;
+        for &pi in &self.order {
+            let Some(p) = self.cfg.projects.get(pi) else {
+                continue;
+            };
+            if p.kind != Kind::Agent {
+                continue;
+            }
+            let Some(s) = self.sessions.get(pi).and_then(|o| o.as_ref()) else {
+                continue;
+            };
+            if s.status.is_running() && s.phase() == AgentPhase::NeedsInput {
+                if first.is_none() {
+                    let q = s.prompt_hint.as_deref().unwrap_or("Awaiting orders");
+                    first = Some((&p.name, q));
+                }
+                count += 1;
+            }
+        }
+        let (name, q) = first?;
+        let mut out = sanitize_chrome_line(&format!("? {name}: {q}"));
+        if count > 1 {
+            out.push_str(&format!(" +{} more", count - 1));
+        }
+        Some(format!(" {} ", fit(&out, w.saturating_sub(4))))
     }
 
     pub(crate) fn open_quick_reply(&mut self) {
@@ -1386,7 +1411,11 @@ impl App {
             self.message = (format!("Folder of {} is missing", p.name), Notice::Warn);
             return;
         }
-        let Some(branch) = ledger::repo_branch(&p.path) else {
+        let Some(branch) = self
+            .branch_of(pi)
+            .map(str::to_string)
+            .or_else(|| crate::worktree::head_branch(&p.path))
+        else {
             self.message = (format!("{} is not a git repository", p.name), Notice::Info);
             return;
         };
@@ -1410,7 +1439,11 @@ impl App {
                 let pi = self.order[pos];
                 if let Some(p) = self.cfg.projects.get(pi) {
                     if p.path.is_dir() {
-                        if let Some(branch) = ledger::repo_branch(&p.path) {
+                        if let Some(branch) = self
+                            .branch_of(pi)
+                            .map(str::to_string)
+                            .or_else(|| crate::worktree::head_branch(&p.path))
+                        {
                             self.selected = pos;
                             self.git_view = Some(GitView::open(pi, &p.name, &p.path, branch));
                             self.dirty = true;

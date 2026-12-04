@@ -1245,14 +1245,14 @@ fn skill_overwrite_confirm_line(names: &[String], max_w: u16) -> Line<'static> {
     Line::from(spans)
 }
 
-fn vault_footer_line(
+fn vault_footer_line<'a>(
     target: VaultTarget,
-    project_verb: &str,
+    project_verb: &'a str,
     can_pick: bool,
     has_reveal: bool,
     has_test: bool,
     width: u16,
-) -> Line<'static> {
+) -> Line<'a> {
     let mut hints: Vec<(&str, &str)> = Vec::new();
     match target {
         VaultTarget::AddForm => hints.push(("Enter", "done")),

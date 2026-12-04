@@ -152,10 +152,14 @@ pub(crate) fn exclude_entry_from_git(project: &Path, entry: &str) -> std::io::Re
     let file = if dot_git.is_dir() {
         dot_git.join("info").join("exclude")
     } else if dot_git.is_file() {
-        let Some(path) = git(project, &["rev-parse", "--git-path", "info/exclude"]) else {
-            return Ok(());
-        };
-        project.join(path.trim()) // an absolute answer replaces `project`
+        if let Some(resolved) = resolve_git_file_exclude(project, &dot_git) {
+            resolved
+        } else {
+            let Some(path) = git(project, &["rev-parse", "--git-path", "info/exclude"]) else {
+                return Ok(());
+            };
+            project.join(path.trim()) // an absolute answer replaces `project`
+        }
     } else {
         return Ok(());
     };
@@ -290,15 +294,36 @@ pub fn repo_branch(project: &Path) -> Option<String> {
 pub fn file_diff(project: &Path, status: &str, rel: &Path) -> String {
     const MAX_CHARS: usize = 24_000;
     let raw = if status == "??" {
-        match fs::read_to_string(project.join(rel)) {
-            Ok(text) => {
+        use std::io::BufRead;
+        match fs::File::open(project.join(rel)) {
+            Ok(file) => {
+                let mut reader = std::io::BufReader::new(file);
                 let mut out = format!("+++ {} (untracked)\n", rel.display());
-                for line in text.lines().take(400) {
-                    out.push('+');
-                    out.push_str(line);
-                    out.push('\n');
+                let mut line = String::new();
+                let mut lines = 0usize;
+                let mut readable = true;
+                while lines < 400 && out.len() < MAX_CHARS + 128 {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            let trimmed = line.trim_end_matches(['\r', '\n']);
+                            out.push('+');
+                            out.push_str(trimmed);
+                            out.push('\n');
+                            lines += 1;
+                        }
+                        Err(_) => {
+                            readable = false;
+                            break;
+                        }
+                    }
                 }
-                out
+                if readable {
+                    out
+                } else {
+                    format!("(untracked file {} — binary or unreadable)", rel.display())
+                }
             }
             Err(_) => format!("(untracked file {} — binary or unreadable)", rel.display()),
         }
@@ -570,11 +595,38 @@ pub fn install_claude_settings(project: &Path) -> Option<PathBuf> {
         }
     }
     let new = root.to_pretty();
-    if new != old && crate::config::atomic_write_bytes(&file, new.as_bytes(), false).is_err() {
-        return None;
+    if new != old {
+        if crate::config::atomic_write_bytes(&file, new.as_bytes(), false).is_err() {
+            return None;
+        }
+        let _ = exclude_entry_from_git(project, ".claude/settings.local.json");
     }
-    let _ = exclude_entry_from_git(project, ".claude/settings.local.json");
     Some(file)
+}
+
+fn resolve_git_file_exclude(project: &Path, dot_git: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dot_git).ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let target_p = Path::new(target);
+    let git_dir = if target_p.is_absolute() {
+        target_p.to_path_buf()
+    } else {
+        project.join(target_p)
+    };
+    let commondir_file = git_dir.join("commondir");
+    let base_dir = if commondir_file.is_file() {
+        let raw = fs::read_to_string(&commondir_file).ok()?;
+        let rel = raw.trim();
+        let p = Path::new(rel);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            git_dir.join(p)
+        }
+    } else {
+        git_dir
+    };
+    Some(base_dir.join("info").join("exclude"))
 }
 
 /// Is this hooks entry one squad wrote (`... squad... hook <sub>`)?

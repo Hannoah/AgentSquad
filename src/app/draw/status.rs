@@ -2,7 +2,7 @@ use super::*;
 
 impl App {
     pub(crate) fn status_chip(&self) -> (&'static str, Style) {
-        if !self.confirm_modals().is_empty() {
+        if self.has_confirm_modal() {
             return (
                 " CONFIRM ",
                 Style::default().fg(Color::White).bg(Color::Red),
@@ -369,10 +369,7 @@ impl App {
                             .add_modifier(ratatui::style::Modifier::BOLD),
                     ));
                     if input_w > used + 8 {
-                        bar.push(Span::styled(
-                            " | ".to_string(),
-                            Style::default().fg(Color::DarkGray),
-                        ));
+                        bar.push(Span::styled(" | ", Style::default().fg(Color::DarkGray)));
                         bar.extend(fitted_hints(Mode::Manager, input_w - used));
                     }
                 } else {
@@ -403,17 +400,11 @@ impl App {
         let mut right = Vec::new();
         if !plan_text.is_empty() {
             right.push(Span::styled(plan_text, plan_style));
-            right.push(Span::styled(
-                " · ".to_string(),
-                Style::default().fg(Color::DarkGray),
-            ));
+            right.push(Span::styled(" · ", Style::default().fg(Color::DarkGray)));
         }
         if !sys_text.is_empty() {
             right.push(Span::styled(sys_text, self.sys.style()));
-            right.push(Span::styled(
-                " · ".to_string(),
-                Style::default().fg(Color::DarkGray),
-            ));
+            right.push(Span::styled(" · ", Style::default().fg(Color::DarkGray)));
         }
         right.push(Span::styled(
             fleet_summary(running_n, self.cfg.projects.len()),

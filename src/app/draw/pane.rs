@@ -43,12 +43,14 @@ impl App {
                 .and_then(|s| s.claude_usage.as_ref())
                 .and_then(|(u, _)| u.ctx_left_pct())
                 .is_some_and(|l| l < crate::usage::LOW_LEFT_PCT);
-        let sel_badge_w = sel_pi.and_then(|pi| self.cfg.projects.get(pi)).map(|p| {
+        let sel_proj_status = sel_pi.and_then(|pi| self.cfg.projects.get(pi)).map(|p| {
             let sel_phase = sel_session.map(|s| s.phase());
-            let (disp_status, _) =
+            let (disp_status, disp_style) =
                 pane_status_display(sel_status, sel_uptime, self.tick, p.kind, sel_phase);
-            6 + width(p.kind.as_str()) + width(&disp_status)
+            let badge_w = 6 + width(p.kind.as_str()) + width(&disp_status);
+            (p, disp_status, disp_style, badge_w)
         });
+        let sel_badge_w = sel_proj_status.as_ref().map(|(_, _, _, w)| *w);
         let mut right_spans: Vec<Span<'static>> = Vec::new();
         let mut top_right_w: usize = 0;
         if panel.width >= 24 && (zoom_active || panel.width >= 48) {
@@ -62,12 +64,13 @@ impl App {
                 top_right_w += 6;
             }
             if panel.width >= 48 {
-                let extra = [claude_note, usage_note.clone()]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                if !extra.is_empty() {
+                let extra = match (claude_note.as_deref(), usage_note.as_deref()) {
+                    (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+                    (Some(a), None) => Some(a.to_string()),
+                    (None, Some(b)) => Some(b.to_string()),
+                    (None, None) => None,
+                };
+                if let Some(extra) = extra {
                     let prefix = if zoom_active { "· " } else { " " };
                     let text = format!("{prefix}{extra} ");
                     let tw = width(&text);
@@ -92,13 +95,8 @@ impl App {
             usize::from(panel.width.saturating_sub(2)).saturating_sub(top_right_w + 1);
         // The mode shows in the border color and the status-bar chip, so the
         // title keeps only what the session is and how it is doing.
-        let title = sel_pi
-            .and_then(|pi| self.cfg.projects.get(pi))
-            .map(|p| {
-                let sel_phase = sel_session.map(|s| s.phase());
-                let (disp_status, disp_style) =
-                    pane_status_display(sel_status, sel_uptime, self.tick, p.kind, sel_phase);
-                let badge_w = 6 + width(p.kind.as_str()) + width(&disp_status);
+        let title = sel_proj_status
+            .map(|(p, disp_status, disp_style, badge_w)| {
                 let name_budget = left_budget.saturating_sub(badge_w);
                 let raw_name = sanitize_chrome_line(&live_pane_title(p, sel_fg));
                 let raw_branch = sel_pi
@@ -269,9 +267,13 @@ impl App {
             if let Some(sel) = self.sel.filter(|x| x.moved && Some(x.pi) == sel_pi) {
                 // Drawn over the cached paint, so selecting never rebuilds it.
                 let hit = Style::default().bg(Color::Blue).fg(Color::White);
-                for row in 0..inner.height {
-                    for col in 0..inner.width {
-                        if sel.contains(row, col) {
+                if inner.width > 0 {
+                    let ((r0, c0), (r1, c1)) = sel.span();
+                    let max_col = inner.width - 1;
+                    for row in r0..=r1.min(inner.height.saturating_sub(1)) {
+                        let col_start = if row == r0 { c0 } else { 0 };
+                        let col_end = if row == r1 { c1.min(max_col) } else { max_col };
+                        for col in col_start..=col_end {
                             if let Some(cell) =
                                 f.buffer_mut().cell_mut((inner.x + col, inner.y + row))
                             {

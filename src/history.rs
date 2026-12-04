@@ -90,6 +90,22 @@ pub fn render_section(
     transcript: Option<&str>,
     offset_secs: i64,
 ) -> String {
+    let prompts = if transcript.is_some_and(|s| !s.trim().is_empty()) {
+        Vec::new()
+    } else {
+        echoed_prompts(t)
+    };
+    render_section_with_prompts(t, files, commits, transcript, &prompts, offset_secs)
+}
+
+fn render_section_with_prompts(
+    t: &Task,
+    files: &[String],
+    commits: &[String],
+    transcript: Option<&str>,
+    prompts: &[&str],
+    offset_secs: i64,
+) -> String {
     let ended = t.started + t.took;
     let (date, time) = local_date_time(ended, offset_secs);
     let took = uptime_label(t.took.as_secs());
@@ -118,7 +134,6 @@ pub fn render_section(
         out.push_str(md);
         out.push('\n');
     } else {
-        let prompts = echoed_prompts(t);
         if !prompts.is_empty() {
             out.push_str("\n### User\n\n");
             out.push_str(&prompts.join("\n"));
@@ -153,6 +168,23 @@ pub fn append_entry(
     transcript: Option<&str>,
     offset_secs: i64,
 ) -> Option<PathBuf> {
+    let prompts = if transcript.is_some_and(|s| !s.trim().is_empty()) {
+        Vec::new()
+    } else {
+        echoed_prompts(t)
+    };
+    append_entry_with_prompts(dir, t, files, commits, transcript, &prompts, offset_secs)
+}
+
+fn append_entry_with_prompts(
+    dir: &Path,
+    t: &Task,
+    files: &[String],
+    commits: &[String],
+    transcript: Option<&str>,
+    prompts: &[&str],
+    offset_secs: i64,
+) -> Option<PathBuf> {
     fs::create_dir_all(dir).ok()?;
     let ended = t.started + t.took;
     let path = dir.join(daily_name(ended, offset_secs));
@@ -166,8 +198,10 @@ pub fn append_entry(
         f.write_all(daily_header(&t.project, ended, offset_secs).as_bytes())
             .ok()?;
     }
-    f.write_all(render_section(t, files, commits, transcript, offset_secs).as_bytes())
-        .ok()?;
+    f.write_all(
+        render_section_with_prompts(t, files, commits, transcript, prompts, offset_secs).as_bytes(),
+    )
+    .ok()?;
     Some(path)
 }
 
@@ -442,10 +476,18 @@ pub(crate) fn extract_claude_turns(
         }
         pos += n as u64;
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+        let has_role = trimmed.contains("\"user\"") || trimmed.contains("\"assistant\"");
+        let skip_flag =
+            trimmed.contains("\"isSidechain\":true") || trimmed.contains("\"isMeta\":true");
+        let parsed = if !trimmed.is_empty() && has_role && !skip_flag {
+            json::parse(trimmed).ok()
+        } else {
+            None
+        };
+        if line.capacity() > 65_536 {
+            line = String::new();
         }
-        let Ok(v) = json::parse(trimmed) else {
+        let Some(v) = parsed else {
             continue;
         };
         if v.get("isSidechain") == Some(&JsonValue::Bool(true))
@@ -559,19 +601,25 @@ fn file(t: &Task) {
         .transcript
         .as_deref()
         .and_then(|j| gather_claude_transcript(&t.path, j, t.started));
+    let prompts = if transcript.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        Vec::new()
+    } else {
+        echoed_prompts(t)
+    };
     let has_body = transcript.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || !echoed_prompts(t).is_empty()
+        || !prompts.is_empty()
         || !t.output.trim().is_empty();
     if files.is_empty() && commits.is_empty() && !has_body {
         return;
     }
     let dir = t.path.join(crate::ledger::DIR).join("log");
-    append_entry(
+    append_entry_with_prompts(
         &dir,
         t,
         &files,
         &commits,
         transcript.as_deref(),
+        &prompts,
         crate::sys::utc_offset_secs(),
     );
 }

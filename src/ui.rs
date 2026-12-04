@@ -380,27 +380,24 @@ pub fn hints_that_fit<'a, 'b>(
     &parts[..take]
 }
 /// Styled status bar segments: bright keys, dimmed descriptions.
-pub fn hint_spans(parts: &[(&str, &str)]) -> Vec<Span<'static>> {
+pub fn hint_spans<'a>(parts: &[(&'a str, &'a str)]) -> Vec<Span<'a>> {
     let mut out = Vec::new();
     for (i, (key, desc)) in parts.iter().enumerate() {
         if i > 0 {
-            out.push(Span::styled(
-                " | ".to_string(),
-                Style::default().fg(Color::DarkGray),
-            ));
+            out.push(Span::styled(" | ", Style::default().fg(Color::DarkGray)));
         }
         if !key.is_empty() {
             out.push(Span::styled(
-                key.to_string(),
+                *key,
                 Style::default().add_modifier(ratatui::style::Modifier::BOLD),
             ));
         }
         if !key.is_empty() && !desc.is_empty() {
-            out.push(Span::raw(" ".to_string()));
+            out.push(Span::raw(" "));
         }
         if !desc.is_empty() {
             out.push(Span::styled(
-                desc.to_string(),
+                *desc,
                 Style::default().add_modifier(ratatui::style::Modifier::DIM),
             ));
         }
@@ -931,7 +928,7 @@ pub fn quick_reply_button_hit(popup: ratatui::layout::Rect, col: u16, row: u16) 
     None
 }
 
-pub fn git_diff_lines(text: &str) -> Vec<Line<'static>> {
+pub fn git_diff_lines(text: &str) -> Vec<Line<'_>> {
     use ratatui::style::Modifier;
     text.lines()
         .map(|l| {
@@ -952,7 +949,7 @@ pub fn git_diff_lines(text: &str) -> Vec<Line<'static>> {
             } else {
                 Style::default()
             };
-            Line::from(Span::styled(l.to_string(), style))
+            Line::from(Span::styled(l, style))
         })
         .collect()
 }
@@ -1284,7 +1281,7 @@ pub fn compact_group_header(kind: Kind, up: usize, total: usize) -> Line<'static
     let sep = if up >= 10 || total >= 10 { "" } else { " " };
     Line::from(vec![
         Span::styled(
-            tag.to_string(),
+            tag,
             Style::default()
                 .fg(kind_color(kind))
                 .add_modifier(ratatui::style::Modifier::BOLD),

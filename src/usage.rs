@@ -546,6 +546,11 @@ pub fn muse_limits() -> Option<Windows> {
     } else {
         Command::new("muse")
     };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     let out = cmd
         .args(["usage", "--json"])
         .stdin(Stdio::null())
@@ -594,12 +599,16 @@ pub fn parse_agy_usage(text: &str, now_secs: u64) -> Option<Windows> {
 }
 
 pub fn agy_limits() -> Option<Windows> {
-    let out = Command::new("agy")
-        .args(["-p", "/usage", "--print-timeout", "60s"])
+    let mut cmd = Command::new("agy");
+    cmd.args(["-p", "/usage", "--print-timeout", "60s"])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

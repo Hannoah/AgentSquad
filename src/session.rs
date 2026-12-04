@@ -517,13 +517,25 @@ pub fn remove_project<T>(
     slots: &mut Vec<Option<T>>,
     pi: usize,
 ) -> Option<Project> {
+    remove_project_slot(projects, slots, pi).map(|(p, _)| p)
+}
+
+/// Unregister a project and return both the removed project and its session slot
+/// so callers can tear down a live session off the UI thread.
+pub fn remove_project_slot<T>(
+    projects: &mut Vec<Project>,
+    slots: &mut Vec<Option<T>>,
+    pi: usize,
+) -> Option<(Project, Option<T>)> {
     if pi >= projects.len() {
         return None;
     }
-    if pi < slots.len() {
-        slots.remove(pi);
-    }
-    Some(projects.remove(pi))
+    let slot = if pi < slots.len() {
+        slots.remove(pi)
+    } else {
+        None
+    };
+    Some((projects.remove(pi), slot))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -533,13 +545,72 @@ pub struct SearchMatch {
     pub col_end: u16,
 }
 
-fn find_row_matches(screen: &vt100::Screen, row: u16, cols: u16, q_lower: &str) -> Vec<(u16, u16)> {
-    if q_lower.is_empty() {
-        return Vec::new();
+#[derive(Default)]
+struct RowSearchScratch {
+    text: String,
+    lower: String,
+    start_cols: Vec<u16>,
+    end_cols: Vec<u16>,
+}
+
+fn fill_row_lower(screen: &vt100::Screen, row: u16, cols: u16, scratch: &mut RowSearchScratch) {
+    scratch.text.clear();
+    for col in 0..cols {
+        let Some(cell) = screen.cell(row, col) else {
+            continue;
+        };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let s = if cell.has_contents() {
+            cell.contents()
+        } else {
+            " "
+        };
+        scratch.text.push_str(s);
     }
-    let mut text = String::new();
-    let mut start_cols = Vec::new();
-    let mut end_cols = Vec::new();
+    scratch.lower.clear();
+    scratch.lower.push_str(&scratch.text);
+    scratch.lower.make_ascii_lowercase();
+}
+
+fn count_row_matches(
+    screen: &vt100::Screen,
+    row: u16,
+    cols: u16,
+    q_lower: &str,
+    scratch: &mut RowSearchScratch,
+) -> usize {
+    if q_lower.is_empty() {
+        return 0;
+    }
+    fill_row_lower(screen, row, cols, scratch);
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(rel) = scratch.lower[from..].find(q_lower) {
+        count += 1;
+        from += rel + q_lower.len();
+    }
+    count
+}
+
+fn find_row_matches_into(
+    screen: &vt100::Screen,
+    row: u16,
+    cols: u16,
+    q_lower: &str,
+    scratch: &mut RowSearchScratch,
+    mut on_hit: impl FnMut(u16, u16),
+) {
+    if q_lower.is_empty() {
+        return;
+    }
+    fill_row_lower(screen, row, cols, scratch);
+    let Some(first_rel) = scratch.lower.find(q_lower) else {
+        return;
+    };
+    scratch.start_cols.clear();
+    scratch.end_cols.clear();
     for col in 0..cols {
         let Some(cell) = screen.cell(row, col) else {
             continue;
@@ -562,23 +633,23 @@ fn find_row_matches(screen: &vt100::Screen, row: u16, cols: u16, q_lower: &str) 
             1
         };
         for _ in 0..s.len() {
-            start_cols.push(col);
-            end_cols.push(col + cell_w);
+            scratch.start_cols.push(col);
+            scratch.end_cols.push(col + cell_w);
         }
-        text.push_str(s);
     }
-    let lower = text.to_ascii_lowercase();
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(rel) = lower[from..].find(q_lower) {
-        let at = from + rel;
-        let end = at + q_lower.len();
-        if let (Some(&cs), Some(&ce)) = (start_cols.get(at), end_cols.get(end - 1)) {
-            out.push((cs, ce));
+    let mut from = first_rel;
+    loop {
+        let end = from + q_lower.len();
+        if let (Some(&cs), Some(&ce)) =
+            (scratch.start_cols.get(from), scratch.end_cols.get(end - 1))
+        {
+            on_hit(cs, ce);
         }
-        from = end;
+        let Some(rel) = scratch.lower[end..].find(q_lower) else {
+            break;
+        };
+        from = end + rel;
     }
-    out
 }
 
 /// The pane as last painted, reused until the screen changes.
@@ -651,7 +722,11 @@ pub struct Session {
     /// The latest status line snapshot (context, cost, plan limits) and the
     /// time it was written.
     pub claude_usage: Option<(crate::usage::AgentUsage, std::time::SystemTime)>,
+    usage_file: Option<std::path::PathBuf>,
     usage_seen: Option<std::time::SystemTime>,
+    usage_checked: Instant,
+    wait_checked: Instant,
+    pty_eof: bool,
     /// Trailing non-empty lines from the last captured history snapshot (dedup anchor).
     history_anchor: Vec<String>,
     /// Partial line typed by the user into the PTY before pressing Enter.
@@ -761,6 +836,8 @@ impl Session {
                 }
             }
         });
+        let usage_file = hook_file.as_deref().map(crate::usage::snapshot_path);
+        let now = Instant::now();
         Ok(Self {
             master: pair.master,
             child,
@@ -804,7 +881,11 @@ impl Session {
             hook_phase: None,
             transcript: None,
             claude_usage: None,
+            usage_file,
             usage_seen: None,
+            usage_checked: now,
+            wait_checked: now,
+            pty_eof: false,
             history_anchor: Vec::new(),
             input_line_buf: String::new(),
             task_prompts: Vec::new(),
@@ -858,6 +939,7 @@ impl Session {
         let (rows, cols) = (usize::from(rows_nz.get()), cols_nz.get());
         let total_lines = total_sb + rows;
         let mut out = Vec::new();
+        let mut scratch = RowSearchScratch::default();
         let mut start = 0usize;
         while start < total_lines {
             let sb = total_sb.saturating_sub(start);
@@ -868,20 +950,57 @@ impl Session {
                 if line < start {
                     continue;
                 }
-                for (col_start, col_end) in
-                    find_row_matches(self.parser.screen(), r as u16, cols, &q_lower)
-                {
-                    out.push(SearchMatch {
-                        line,
-                        col_start,
-                        col_end,
-                    });
-                }
+                find_row_matches_into(
+                    self.parser.screen(),
+                    r as u16,
+                    cols,
+                    &q_lower,
+                    &mut scratch,
+                    |col_start, col_end| {
+                        out.push(SearchMatch {
+                            line,
+                            col_start,
+                            col_end,
+                        });
+                    },
+                );
             }
             start = base + rows;
         }
         self.parser.screen_mut().set_scrollback(saved);
         out
+    }
+    /// Count case-insensitive (ASCII) matches across scrollback and live screen
+    /// without allocating match or column-span buffers.
+    pub fn count_scrollback_matches(&mut self, query: &str) -> usize {
+        let q_lower = query.to_ascii_lowercase();
+        if q_lower.is_empty() {
+            return 0;
+        }
+        let saved = self.scroll;
+        let total_sb = self.parser.screen().scrollback_len();
+        let (rows_nz, cols_nz) = self.parser.screen().size();
+        let (rows, cols) = (usize::from(rows_nz.get()), cols_nz.get());
+        let total_lines = total_sb + rows;
+        let mut total = 0usize;
+        let mut scratch = RowSearchScratch::default();
+        let mut start = 0usize;
+        while start < total_lines {
+            let sb = total_sb.saturating_sub(start);
+            self.parser.screen_mut().set_scrollback(sb);
+            let base = total_sb - self.parser.screen().scrollback();
+            for r in 0..rows {
+                let line = base + r;
+                if line < start {
+                    continue;
+                }
+                total +=
+                    count_row_matches(self.parser.screen(), r as u16, cols, &q_lower, &mut scratch);
+            }
+            start = base + rows;
+        }
+        self.parser.screen_mut().set_scrollback(saved);
+        total
     }
     /// Matches currently visible on screen: `(vis_row, logical_line, col_start, col_end)`.
     pub fn visible_search_hits(&self, query: &str) -> Vec<(u16, usize, u16, u16)> {
@@ -895,11 +1014,12 @@ impl Session {
         let (rows_nz, cols_nz) = screen.size();
         let (rows, cols) = (rows_nz.get(), cols_nz.get());
         let mut out = Vec::new();
+        let mut scratch = RowSearchScratch::default();
         for r in 0..rows {
             let line = base + usize::from(r);
-            for (cs, ce) in find_row_matches(screen, r, cols, &q_lower) {
+            find_row_matches_into(screen, r, cols, &q_lower, &mut scratch, |cs, ce| {
                 out.push((r, line, cs, ce));
-            }
+            });
         }
         out
     }
@@ -934,12 +1054,16 @@ impl Session {
         self.last_flags = Instant::now();
     }
     pub fn update(&mut self) -> bool {
+        self.update_with_budget(Instant::now() + DRAIN_BUDGET)
+    }
+    pub fn update_with_budget(&mut self, deadline: Instant) -> bool {
         // ponytail: fixed window; real output in it is not counted either, the
         // next chunk after it is. Compare screens if a slow repaint slips past.
         const RESIZE_ECHO: Duration = Duration::from_millis(500);
+        const USAGE_EVERY: Duration = Duration::from_millis(500);
+        const WAIT_EVERY: Duration = Duration::from_millis(200);
         let mut changed = false;
         let mut received_output = false;
-        let started = Instant::now();
         for i in 0..64 {
             match self.rx.try_recv() {
                 Ok(bytes) => {
@@ -952,9 +1076,13 @@ impl Session {
                     received_output = true;
                     changed = true;
                 }
-                Err(_) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pty_eof = true;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
             }
-            if i & 3 == 3 && started.elapsed() >= DRAIN_BUDGET {
+            if i & 3 == 3 && Instant::now() >= deadline {
                 break;
             }
         }
@@ -972,9 +1100,13 @@ impl Session {
         if self.hook_file.is_some() && self.hook_checked.elapsed() >= FLAGS_EVERY {
             self.hook_checked = Instant::now();
             changed |= self.read_hook_state();
+        }
+        if self.usage_file.is_some() && self.usage_checked.elapsed() >= USAGE_EVERY {
+            self.usage_checked = Instant::now();
             changed |= self.read_usage();
         }
-        if self.status.is_running() {
+        if self.status.is_running() && (self.pty_eof || self.wait_checked.elapsed() >= WAIT_EVERY) {
+            self.wait_checked = Instant::now();
             match self.child.try_wait() {
                 Ok(Some(exit)) => {
                     self.log_event(&format!("exit code={}", exit.exit_code()));
@@ -994,16 +1126,16 @@ impl Session {
     /// Pick up a status line snapshot written since the last look (see
     /// `usage::status_line_hook`). True when a new one was read.
     pub(crate) fn read_usage(&mut self) -> bool {
-        let Some(file) = self.hook_file.as_deref().map(crate::usage::snapshot_path) else {
+        let Some(file) = &self.usage_file else {
             return false;
         };
-        let Ok(mtime) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
+        let Ok(mtime) = std::fs::metadata(file).and_then(|m| m.modified()) else {
             return false;
         };
         if self.usage_seen == Some(mtime) {
             return false;
         }
-        let Some(u) = std::fs::read_to_string(&file)
+        let Some(u) = std::fs::read_to_string(file)
             .ok()
             .and_then(|t| crate::usage::parse(&t))
         else {
@@ -1119,14 +1251,20 @@ impl Session {
         }
     }
     pub fn resize(&mut self, rows: u16, cols: u16) -> Result<()> {
-        self.master.resize(size(rows, cols))?;
+        let (cur_r, cur_c) = self.parser.screen().size();
+        if cur_r.get() == rows.max(1) && cur_c.get() == cols.max(1) {
+            return Ok(());
+        }
+        if self.status.is_running() {
+            self.master.resize(size(rows, cols))?;
+        }
         self.parser.set_size(
             NonZero::new(rows.max(1)).unwrap(),
             NonZero::new(cols.max(1)).unwrap(),
         );
         self.gen += 1;
         self.resized = Some(Instant::now());
-        self.refresh_screen_flags();
+        self.flags_stale = true;
         Ok(())
     }
     pub fn input(&mut self, bytes: &[u8]) -> Result<()> {
@@ -1242,13 +1380,14 @@ impl Session {
         if !self.status.is_running() {
             return AgentPhase::Idle;
         }
+        let now = Instant::now();
         let user_just_typed = self
             .last_input
-            .is_some_and(|t| t.elapsed().as_millis() < 800);
+            .is_some_and(|t| now.saturating_duration_since(t).as_millis() < 800);
         let cpu_active = self.usage.is_some_and(|u| u.cpu > 5.0);
         let output_streaming = self
             .last_output
-            .is_some_and(|t| t.elapsed() < NEEDS_INPUT_QUIET);
+            .is_some_and(|t| now.saturating_duration_since(t) < NEEDS_INPUT_QUIET);
         if let Some(p) = hook_verdict(
             self.hook_phase,
             self.last_input,
@@ -1269,10 +1408,10 @@ impl Session {
         }
         let recent_output = self
             .last_output
-            .is_some_and(|t| t.elapsed().as_millis() < 2500);
+            .is_some_and(|t| now.saturating_duration_since(t).as_millis() < 2500);
         let recent_input = self
             .last_input
-            .is_some_and(|t| t.elapsed().as_millis() < 2500);
+            .is_some_and(|t| now.saturating_duration_since(t).as_millis() < 2500);
         if recent_output || recent_input {
             return AgentPhase::Working;
         }

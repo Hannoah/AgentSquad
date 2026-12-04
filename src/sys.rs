@@ -675,9 +675,9 @@ pub fn top_processes(n: usize) -> Vec<ProcInfo> {
     };
     let t = snapshot_table();
     let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
-    // Phase 1: probe only working-set RAM so we skip GetProcessTimes and
-    // String clones for the majority of processes outside the top `n`.
-    let mut candidates: Vec<(u32, u64)> = Vec::with_capacity(t.names.len());
+    // Phase 1: probe working-set RAM and CPU time on a single handle per
+    // process so we never re-open top winners in Phase 2.
+    let mut candidates: Vec<(u32, u64, u64)> = Vec::with_capacity(t.names.len());
     for &pid in t.names.keys() {
         // SAFETY: read-only query on a handle opened and closed here.
         unsafe {
@@ -688,46 +688,33 @@ pub fn top_processes(n: usize) -> Vec<ProcInfo> {
             let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
             counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
             let ok = GetProcessMemoryInfo(handle, &mut counters, counters.cb) != 0;
+            let cpu_secs = if ok {
+                let zero = FILETIME {
+                    dwLowDateTime: 0,
+                    dwHighDateTime: 0,
+                };
+                let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+                if GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0 {
+                    (ticks(kernel) + ticks(user)) / 10_000_000
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
             CloseHandle(handle);
             if ok {
-                candidates.push((pid, counters.WorkingSetSize as u64));
+                candidates.push((pid, counters.WorkingSetSize as u64, cpu_secs));
             }
         }
     }
     candidates.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     candidates.truncate(n);
-    // Phase 2: query CPU time and copy process names only for the `n` winners.
+    // Phase 2: copy process names only for the `n` winners.
     let mut top: Vec<ProcInfo> = candidates
         .into_iter()
-        .filter_map(|(pid, mem)| {
+        .filter_map(|(pid, mem, cpu_secs)| {
             let name = t.names.get(&pid)?.clone();
-            // SAFETY: read-only GetProcessTimes on an owned handle.
-            let cpu_secs = unsafe {
-                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-                if handle.is_null() {
-                    0
-                } else {
-                    let zero = FILETIME {
-                        dwLowDateTime: 0,
-                        dwHighDateTime: 0,
-                    };
-                    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-                    let secs = if GetProcessTimes(
-                        handle,
-                        &mut created,
-                        &mut exited,
-                        &mut kernel,
-                        &mut user,
-                    ) != 0
-                    {
-                        (ticks(kernel) + ticks(user)) / 10_000_000
-                    } else {
-                        0
-                    };
-                    CloseHandle(handle);
-                    secs
-                }
-            };
             Some(ProcInfo {
                 pid,
                 name,
@@ -971,8 +958,19 @@ pub struct Measurement {
 /// table can take tens of milliseconds, which is why this never runs on
 /// the thread that draws and reads keys.
 pub fn measure(roots: &[(usize, u32)]) -> Measurement {
+    let mut cache = HashMap::new();
+    measure_with_cache(roots, &mut cache)
+}
+
+/// Like [`measure`], but reuses `label_cache` (`fg_pid -> (stem, resolved_label)`)
+/// across ticks so steady-state interpreter sessions skip `command_line(fg)`.
+pub fn measure_with_cache(
+    roots: &[(usize, u32)],
+    label_cache: &mut HashMap<u32, (String, String)>,
+) -> Measurement {
     #[cfg(any(windows, unix))]
     let (procs, labels) = if roots.is_empty() {
+        label_cache.clear();
         (Vec::new(), Vec::new())
     } else {
         let table = snapshot_table();
@@ -986,30 +984,44 @@ pub fn measure(roots: &[(usize, u32)]) -> Measurement {
                 usage.map(|(cpu, mem)| (pi, pid, cpu, mem))
             })
             .collect();
+        let mut active_fgs = Vec::with_capacity(roots.len());
         let labels = roots
             .iter()
             .map(|&(pi, pid)| {
                 let label = foreground_proc(pid, &table).map(|(fg, stem)| {
-                    // The command line is a process probe: only interpreters need it.
-                    is_interpreter(&stem)
-                        .then(|| command_line(fg))
-                        .flatten()
-                        .and_then(|cmd| script_label(&stem, &cmd))
-                        .unwrap_or(stem)
+                    if is_interpreter(&stem) {
+                        active_fgs.push(fg);
+                        if let Some((cached_stem, cached_label)) = label_cache.get(&fg) {
+                            if *cached_stem == stem {
+                                return cached_label.clone();
+                            }
+                        }
+                        let resolved = command_line(fg)
+                            .and_then(|cmd| script_label(&stem, &cmd))
+                            .unwrap_or_else(|| stem.clone());
+                        label_cache.insert(fg, (stem, resolved.clone()));
+                        resolved
+                    } else {
+                        stem
+                    }
                 });
                 (pi, pid, label)
             })
             .collect();
+        label_cache.retain(|k, _| active_fgs.contains(k));
         (procs, labels)
     };
     #[cfg(not(any(windows, unix)))]
-    let (procs, labels) = (
-        roots
-            .iter()
-            .filter_map(|&(pi, pid)| tree_usage(pid).map(|(cpu, mem)| (pi, pid, cpu, mem)))
-            .collect(),
-        Vec::new(),
-    );
+    let (procs, labels) = {
+        let _ = label_cache;
+        (
+            roots
+                .iter()
+                .filter_map(|&(pi, pid)| tree_usage(pid).map(|(cpu, mem)| (pi, pid, cpu, mem)))
+                .collect(),
+            Vec::new(),
+        )
+    };
     Measurement {
         at: Instant::now(),
         sys: system_snapshot(),
