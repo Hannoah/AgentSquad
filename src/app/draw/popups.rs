@@ -571,53 +571,76 @@ impl App {
                 parts[0],
             );
         }
+        let mut pid_owners: std::collections::HashMap<u32, &str> = std::collections::HashMap::new();
+        for (pi, slot) in self.sessions.iter().enumerate() {
+            if let Some(s) = slot.as_ref().filter(|s| s.status.is_running()) {
+                if let Some(pid) = s.child.process_id() {
+                    if let Some(proj) = self.cfg.projects.get(pi) {
+                        pid_owners.insert(pid, proj.name.as_str());
+                    }
+                }
+            }
+        }
+        let owner_of = |it: &ProcInfo| -> Option<&str> {
+            pid_owners.get(&it.pid).copied().or_else(|| {
+                it.ancestors
+                    .iter()
+                    .find_map(|pid| pid_owners.get(pid).copied())
+            })
+        };
         let rows = usize::from(parts[1].height).max(1);
         let start = p.top.get().min(p.sel).max((p.sel + 1).saturating_sub(rows));
         p.top.set(start);
         let name_w = usize::from(inner.width).saturating_sub(18);
-        let list: Vec<Line> = p
-            .items
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(rows)
-            .map(|(i, it)| {
-                // Process names come from the OS: strip control characters
-                // so a hostile program name cannot inject escapes.
-                let owner_tag = self
-                    .proc_owner(it)
-                    .map(|s| format!(" [{}]", sanitize_chrome_line(s)))
-                    .unwrap_or_default();
-                let clean_name = sanitize_chrome_line(&it.name);
-                let name = take_cols(clean_name.chars(), name_w.saturating_sub(width(&owner_tag)));
-                let style = if i == p.sel {
-                    Style::default().bg(Color::Cyan).fg(Color::Black)
-                } else {
-                    Style::default().fg(Color::Cyan)
-                };
-                let mut spans = vec![Span::styled(
-                    format!("{:>7}  {:>8}  {name}", mem_label(it.mem), it.pid),
-                    style,
-                )];
-                if !owner_tag.is_empty() {
-                    let tag_style = if i == p.sel {
-                        style.add_modifier(ratatui::style::Modifier::BOLD)
+        let list: Vec<Line> = if p.items.is_empty() && p.refreshing {
+            vec![Line::from(Span::styled(
+                "  reading processes…",
+                Style::default().fg(Color::DarkGray),
+            ))]
+        } else {
+            p.items
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(rows)
+                .map(|(i, it)| {
+                    // Process names come from the OS: strip control characters
+                    // so a hostile program name cannot inject escapes.
+                    let owner_tag = owner_of(it)
+                        .map(|s| format!(" [{}]", sanitize_chrome_line(s)))
+                        .unwrap_or_default();
+                    let clean_name = sanitize_chrome_line(&it.name);
+                    let name =
+                        take_cols(clean_name.chars(), name_w.saturating_sub(width(&owner_tag)));
+                    let style = if i == p.sel {
+                        Style::default().bg(Color::Cyan).fg(Color::Black)
                     } else {
-                        Style::default()
-                            .fg(Color::Green)
-                            .add_modifier(ratatui::style::Modifier::BOLD)
+                        Style::default().fg(Color::Cyan)
                     };
-                    spans.push(Span::styled(owner_tag, tag_style));
-                }
-                Line::from(spans)
-            })
-            .collect();
+                    let mut spans = vec![Span::styled(
+                        format!("{:>7}  {:>8}  {name}", mem_label(it.mem), it.pid),
+                        style,
+                    )];
+                    if !owner_tag.is_empty() {
+                        let tag_style = if i == p.sel {
+                            style.add_modifier(ratatui::style::Modifier::BOLD)
+                        } else {
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(ratatui::style::Modifier::BOLD)
+                        };
+                        spans.push(Span::styled(owner_tag, tag_style));
+                    }
+                    Line::from(spans)
+                })
+                .collect()
+        };
         f.render_widget(Paragraph::new(list), parts[1]);
         if p.items.len() > rows {
             scrollbar(f, popup, p.items.len(), p.sel);
         }
         if let (true, Some(it)) = (detail_h > 0, p.items.get(p.sel)) {
-            let owner = match self.proc_owner(it) {
+            let owner = match owner_of(it) {
                 Some(name) => format!("squad session: {}", sanitize_chrome_line(name)),
                 None => "not a squad session".to_string(),
             };

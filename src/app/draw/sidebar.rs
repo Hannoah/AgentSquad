@@ -114,7 +114,31 @@ impl App {
         };
         let collapsed = self.sidebar_collapsed;
         let inner_w = (panel.width as usize).saturating_sub(2);
-        let mut items: Vec<ListItem> = Vec::new();
+        enum SidebarRow {
+            Header(Line<'static>),
+            Project {
+                pi: usize,
+                n: usize,
+                is_running: bool,
+                needs_att: bool,
+                status: std::borrow::Cow<'static, str>,
+                agent_phase: Option<AgentPhase>,
+            },
+            PromptSub {
+                pi: usize,
+                needs_input: bool,
+            },
+            Empty(&'static str),
+            Blank,
+            MgmtHeader,
+            MgmtItem {
+                idx: usize,
+                label: &'static str,
+                key: &'static str,
+                open: bool,
+            },
+        }
+        let mut rows_meta: Vec<SidebarRow> = Vec::with_capacity(self.order.len() + 14);
         let mut targets = std::mem::take(&mut self.row_targets);
         targets.clear();
         let mut sel_row: Option<usize> = None;
@@ -174,7 +198,7 @@ impl App {
                     }
                 }
             };
-            items.push(ListItem::new(hdr));
+            rows_meta.push(SidebarRow::Header(hdr));
             targets.push(None);
             let mut any = false;
             for &pi in self
@@ -185,290 +209,38 @@ impl App {
                 any = true;
                 n += 1;
                 let p = &self.cfg.projects[pi];
-                let k = p.kind;
                 let sess = self.sessions[pi].as_ref();
                 let is_running = sess.is_some_and(|s| s.status.is_running());
                 let needs_att = sess.is_some_and(|s| s.status.needs_attention());
-                let status_text = sess
+                let status = sess
                     .map(|s| s.status.label())
                     .unwrap_or(std::borrow::Cow::Borrowed(self.idle_word(pi)));
-                let status: &str = &status_text;
-                let fg = sess.and_then(|s| s.fg_name.as_deref());
-                // The attention order is flat: tree lines would point wrong.
-                let tree = if self.attention_sort {
-                    ""
-                } else {
-                    self.rank_prefixes.get(pi).map(String::as_str).unwrap_or("")
-                };
-                let mark = if Some(pi) == sel_pi { "▎" } else { " " };
-                let row_style = if Some(pi) == sel_pi {
-                    selected_row_style()
-                } else if is_running {
-                    Style::default().add_modifier(ratatui::style::Modifier::BOLD)
-                } else {
-                    Style::default().add_modifier(ratatui::style::Modifier::DIM)
-                };
                 let agent_phase = if p.kind == Kind::Agent && is_running {
                     sess.map(|s| s.phase())
                 } else {
                     None
                 };
-                // Waiting agents get a yellow bar, unread finished agents a green
-                // bar, and crashed/errored sessions a red bar.
-                let needs_input = agent_phase == Some(AgentPhase::NeedsInput);
-                let done_unacked =
-                    agent_phase == Some(AgentPhase::Done) && sess.is_some_and(|s| !s.acked);
-                let mark = if (needs_input || done_unacked || needs_att) && Some(pi) != sel_pi {
-                    "▎"
-                } else {
-                    mark
-                };
-                let mark_style = if needs_input {
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(ratatui::style::Modifier::BOLD)
-                } else if needs_att {
-                    Style::default()
-                        .fg(Color::Red)
-                        .add_modifier(ratatui::style::Modifier::BOLD)
-                } else if done_unacked {
-                    Style::default()
-                        .fg(Color::Green)
-                        .add_modifier(ratatui::style::Modifier::BOLD)
-                } else {
-                    row_style
-                };
-                let status_span_style = if Some(pi) == sel_pi {
-                    if needs_input {
-                        row_style.fg(Color::Yellow)
-                    } else if needs_att {
-                        row_style.fg(Color::Red)
-                    } else if done_unacked {
-                        row_style.fg(Color::Green)
-                    } else {
-                        row_style
-                    }
-                } else {
-                    let (base_fg, is_bold) = if let Some(ph) = agent_phase {
-                        match ph {
-                            AgentPhase::Working => (Color::Cyan, true),
-                            AgentPhase::NeedsInput => (Color::Yellow, true),
-                            AgentPhase::Done => (Color::Green, true),
-                            AgentPhase::Idle => (Color::DarkGray, false),
-                        }
-                    } else if is_running {
-                        (Color::Green, true)
-                    } else if status == "Starting" {
-                        (Color::Cyan, true)
-                    } else if needs_att {
-                        (Color::Red, true)
-                    } else {
-                        (Color::DarkGray, false)
-                    };
-
-                    let mut st = Style::default().fg(base_fg);
-                    if is_bold {
-                        st = st.add_modifier(ratatui::style::Modifier::BOLD);
-                    }
-                    st
-                };
-                let detail_style = if Some(pi) == sel_pi {
-                    Style::default()
-                        .remove_modifier(ratatui::style::Modifier::BOLD)
-                        .add_modifier(ratatui::style::Modifier::REVERSED)
-                } else {
-                    Style::default().add_modifier(ratatui::style::Modifier::DIM)
-                };
                 if Some(pi) == sel_pi {
-                    sel_row = Some(items.len());
+                    sel_row = Some(rows_meta.len());
                 }
                 targets.push(Some(n - 1));
-                let tree_style = if Some(pi) == sel_pi {
-                    row_style
-                } else {
-                    Style::default().fg(Color::DarkGray)
-                };
-                if collapsed {
-                    let icon_str = if let Some(ph) = agent_phase {
-                        ph.icon(self.tick).0
-                    } else if is_running || status == "Starting" {
-                        spinner_frame(self.tick).to_string()
-                    } else {
-                        status_glyph(status, self.tick).to_string()
-                    };
-                    let num_str = if n < 10 {
-                        format!("{n} ")
-                    } else {
-                        format!("{n:>2}")
-                    };
-                    let badge_span = if needs_att {
-                        Span::styled(" !", status_span_style)
-                    } else if tree.contains('★') {
-                        Span::styled(" ★", tree_style)
-                    } else if p.pinned {
-                        Span::styled(" *", row_style)
-                    } else {
-                        Span::raw("  ")
-                    };
-                    let num_style = if needs_input {
-                        mark_style
-                    } else {
-                        row_name_style(Some(pi) == sel_pi, status, p.kind)
-                    };
-                    let row = ListItem::new(Line::from(vec![
-                        Span::styled(mark, mark_style),
-                        Span::styled(num_str, num_style),
-                        Span::styled(icon_str, status_span_style),
-                        badge_span,
-                    ]));
-                    items.push(if Some(pi) == sel_pi {
-                        row.style(selected_row_style())
-                    } else {
-                        row
-                    });
-                    continue;
-                }
-                let pin = if p.pinned { "*" } else { "" };
-                let retry = if p.kind == Kind::Service && p.restart_on_crash {
-                    "~"
-                } else {
-                    ""
-                };
-                // Project names and live program names come from folders and
-                // processes: strip control characters so a crafted name
-                // cannot inject escape sequences into the outer terminal.
-                let shown =
-                    sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
-                let shown_name: &str = &shown;
-                let prefix = format!("{mark}{n} ");
-                let status_full = if let Some(ph) = agent_phase {
-                    ph.icon(self.tick).0
-                } else if status == "Starting" {
-                    format!("{}", spinner_frame(self.tick))
-                } else {
-                    format!("{}", status_glyph(status, self.tick))
-                };
-                let (status_w, name_w, detail_w) = row_widths(
-                    inner_w,
-                    prefix.chars().count(),
-                    width(&status_full),
-                    width(shown_name),
-                );
-                let detail_fit = if detail_w > 0 {
-                    let mut detail = String::new();
-                    if !is_running && status != "Stopped" {
-                        detail.push(' ');
-                        detail.push_str(status);
-                    }
-                    if is_running {
-                        if let Some(s) = sess {
-                            if let Some(u) = s.usage {
-                                if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
-                                    detail.push_str(" · !MEM");
-                                }
-                            }
-                            if p.kind == Kind::Agent {
-                                let quiet = s.last_output.map(|t| t.elapsed().as_secs());
-                                if let Some(note) = idle_note(s.phase(), quiet) {
-                                    detail.push_str(" · ");
-                                    detail.push_str(&note);
-                                } else if s.phase() == AgentPhase::Done && !s.acked {
-                                    detail.push_str(" · new");
-                                }
-                                if let Some(note) = s
-                                    .claude_usage
-                                    .as_ref()
-                                    .and_then(|(u, _)| crate::usage::sidebar_note(u))
-                                {
-                                    detail.push_str(" · ");
-                                    detail.push_str(&note);
-                                }
-                            }
-                            if let Some(started) = s.started {
-                                detail.push(' ');
-                                detail.push_str(&uptime_label(started.elapsed().as_secs()));
-                            }
-                            if let Some(u) = s.usage {
-                                detail.push_str(" · ");
-                                detail.push_str(&usage_label(u));
-                            }
-                        }
-                    }
-                    if let Some(b) = self.branch_of(pi) {
-                        detail.push_str(" ⎇");
-                        detail.push_str(b);
-                    }
-                    if k == Kind::Service && !is_bare_shell(&p.command) {
-                        detail.push(' ');
-                        detail.push_str(&p.command.join(" "));
-                    } else if let Some(tag) = agent_tag(p) {
-                        detail.push(' ');
-                        detail.push_str(tag);
-                    }
-                    if let Some((host, _)) = remote(&p.path) {
-                        let short_host = host.rsplit('@').next().unwrap_or(host);
-                        detail.push_str(&format!(" @{short_host}"));
-                    }
-                    fit(&sanitize_chrome_line(&detail), detail_w)
-                } else {
-                    String::new()
-                };
-                // Tree lines recede; the star and the name keep the row's colors.
-                let name_fit = fit(shown_name, name_w);
-                let lines_w = tree.chars().take_while(|&c| c != '★').count();
-                let split = name_fit
-                    .char_indices()
-                    .nth(lines_w)
-                    .map_or(name_fit.len(), |(at, _)| at);
-                let (name_head, name_tail) =
-                    (name_fit[..split].to_string(), name_fit[split..].to_string());
-                let row = ListItem::new(Line::from(vec![
-                    Span::styled(mark, mark_style),
-                    Span::styled(format!("{n} "), row_style),
-                    Span::styled(fit(&status_full, status_w), status_span_style),
-                    Span::raw(" "),
-                    Span::styled(name_head, tree_style),
-                    Span::styled(
-                        name_tail,
-                        if needs_input && Some(pi) != sel_pi {
-                            mark_style
-                        } else {
-                            row_name_style(Some(pi) == sel_pi, status, p.kind)
-                        },
-                    ),
-                    Span::styled(detail_fit, detail_style),
-                ]));
-                // Selection is a full-width reversed bar, not just the text.
-                items.push(if Some(pi) == sel_pi {
-                    row.style(selected_row_style())
-                } else {
-                    row
+                rows_meta.push(SidebarRow::Project {
+                    pi,
+                    n,
+                    is_running,
+                    needs_att,
+                    status,
+                    agent_phase,
                 });
-                // What a waiting agent is asking, so it can be answered
-                // without opening the session first.
-                if let Some(ask) = self.sessions[pi]
-                    .as_ref()
-                    .filter(|_| agent_phase == Some(AgentPhase::NeedsInput))
-                    .and_then(|s| s.prompt_hint.as_deref())
+                if !collapsed
+                    && agent_phase == Some(AgentPhase::NeedsInput)
+                    && sess.and_then(|s| s.prompt_hint.as_deref()).is_some()
                 {
                     targets.push(Some(n - 1));
-                    let sub_bar = if needs_input {
-                        Span::styled(
-                            "▎  ",
-                            Style::default()
-                                .fg(Color::Yellow)
-                                .add_modifier(ratatui::style::Modifier::BOLD),
-                        )
-                    } else {
-                        Span::raw("   ")
-                    };
-                    items.push(ListItem::new(Line::from(vec![
-                        sub_bar,
-                        Span::styled(
-                            fit(&sanitize_chrome_line(ask), inner_w.saturating_sub(3)),
-                            Style::default().fg(Color::Yellow),
-                        ),
-                    ])));
+                    rows_meta.push(SidebarRow::PromptSub {
+                        pi,
+                        needs_input: true,
+                    });
                 }
             }
             if !any {
@@ -480,20 +252,12 @@ impl App {
                 } else {
                     "  (none)"
                 };
-                items.push(
-                    ListItem::new(empty_msg)
-                        .style(Style::default().add_modifier(ratatui::style::Modifier::DIM)),
-                );
+                rows_meta.push(SidebarRow::Empty(empty_msg));
             }
         }
-        items.push(ListItem::new(Line::from("")));
+        rows_meta.push(SidebarRow::Blank);
         targets.push(None);
-        items.push(ListItem::new(Line::from(Span::styled(
-            if collapsed { "Mgmt" } else { "Management" },
-            Style::default()
-                .fg(Color::Gray)
-                .add_modifier(ratatui::style::Modifier::BOLD),
-        ))));
+        rows_meta.push(SidebarRow::MgmtHeader);
         targets.push(None);
         for item in MGMT_ITEMS {
             let open = match item.idx {
@@ -507,30 +271,18 @@ impl App {
                 7 => self.vault_modal.as_ref().is_some_and(VaultModal::is_server),
                 _ => false,
             };
-            let (idx, label, key_tag, row_id) = (item.idx, item.label, item.key, item.row_id);
-            if self.mgmt_sel == Some(idx) {
-                sel_row = Some(items.len());
+            if self.mgmt_sel == Some(item.idx) {
+                sel_row = Some(rows_meta.len());
             }
-            let row_style = if open || self.mgmt_sel == Some(idx) {
-                selected_row_style()
-            } else {
-                Style::default()
-            };
-            let line = if collapsed {
-                Line::from(format!("  {key_tag}"))
-            } else {
-                Line::from(vec![
-                    Span::styled(
-                        format!("  {key_tag} "),
-                        Style::default().add_modifier(ratatui::style::Modifier::DIM),
-                    ),
-                    Span::raw(format!(" {label}")),
-                ])
-            };
-            items.push(ListItem::new(line).style(row_style));
-            targets.push(Some(row_id));
+            rows_meta.push(SidebarRow::MgmtItem {
+                idx: item.idx,
+                label: item.label,
+                key: item.key,
+                open,
+            });
+            targets.push(Some(item.row_id));
         }
-        let total_items = items.len();
+        let total_items = rows_meta.len();
         let visible_rows = (panel.height as usize).saturating_sub(2).max(1);
         if let Some(sr) = sel_row {
             // Keep a prompt sub-row below the selection inside the viewport,
@@ -553,8 +305,325 @@ impl App {
             .list_offset
             .min(total_items.saturating_sub(visible_rows));
         self.row_targets = targets;
-        let mut window = items.split_off(self.list_offset);
-        window.truncate(visible_rows);
+
+        // Materialize ListItems ONLY for the visible viewport slice.
+        let end = (self.list_offset + visible_rows).min(total_items);
+        let mut window: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(self.list_offset));
+        for row_meta in rows_meta
+            .into_iter()
+            .skip(self.list_offset)
+            .take(visible_rows)
+        {
+            match row_meta {
+                SidebarRow::Header(hdr) => window.push(ListItem::new(hdr)),
+                SidebarRow::Empty(msg) => window.push(
+                    ListItem::new(msg)
+                        .style(Style::default().add_modifier(ratatui::style::Modifier::DIM)),
+                ),
+                SidebarRow::Blank => window.push(ListItem::new(Line::from(""))),
+                SidebarRow::MgmtHeader => {
+                    window.push(ListItem::new(Line::from(Span::styled(
+                        if collapsed { "Mgmt" } else { "Management" },
+                        Style::default()
+                            .fg(Color::Gray)
+                            .add_modifier(ratatui::style::Modifier::BOLD),
+                    ))));
+                }
+                SidebarRow::MgmtItem {
+                    idx,
+                    label,
+                    key,
+                    open,
+                } => {
+                    let row_style = if open || self.mgmt_sel == Some(idx) {
+                        selected_row_style()
+                    } else {
+                        Style::default()
+                    };
+                    let line = if collapsed {
+                        Line::from(format!("  {key}"))
+                    } else {
+                        Line::from(vec![
+                            Span::styled(
+                                format!("  {key} "),
+                                Style::default().add_modifier(ratatui::style::Modifier::DIM),
+                            ),
+                            Span::raw(format!(" {label}")),
+                        ])
+                    };
+                    window.push(ListItem::new(line).style(row_style));
+                }
+                SidebarRow::PromptSub { pi, needs_input } => {
+                    let ask = self.sessions[pi]
+                        .as_ref()
+                        .and_then(|s| s.prompt_hint.as_deref())
+                        .unwrap_or("");
+                    let sub_bar = if needs_input {
+                        Span::styled(
+                            "▎  ",
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(ratatui::style::Modifier::BOLD),
+                        )
+                    } else {
+                        Span::raw("   ")
+                    };
+                    window.push(ListItem::new(Line::from(vec![
+                        sub_bar,
+                        Span::styled(
+                            fit(&sanitize_chrome_line(ask), inner_w.saturating_sub(3)),
+                            Style::default().fg(Color::Yellow),
+                        ),
+                    ])));
+                }
+                SidebarRow::Project {
+                    pi,
+                    n,
+                    is_running,
+                    needs_att,
+                    status,
+                    agent_phase,
+                } => {
+                    let p = &self.cfg.projects[pi];
+                    let k = p.kind;
+                    let sess = self.sessions[pi].as_ref();
+                    let status: &str = &status;
+                    let fg = sess.and_then(|s| s.fg_name.as_deref());
+                    let tree = if self.attention_sort {
+                        ""
+                    } else {
+                        self.rank_prefixes.get(pi).map(String::as_str).unwrap_or("")
+                    };
+                    let mark = if Some(pi) == sel_pi { "▎" } else { " " };
+                    let row_style = if Some(pi) == sel_pi {
+                        selected_row_style()
+                    } else if is_running {
+                        Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+                    } else {
+                        Style::default().add_modifier(ratatui::style::Modifier::DIM)
+                    };
+                    let needs_input = agent_phase == Some(AgentPhase::NeedsInput);
+                    let done_unacked =
+                        agent_phase == Some(AgentPhase::Done) && sess.is_some_and(|s| !s.acked);
+                    let mark = if (needs_input || done_unacked || needs_att) && Some(pi) != sel_pi {
+                        "▎"
+                    } else {
+                        mark
+                    };
+                    let mark_style = if needs_input {
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(ratatui::style::Modifier::BOLD)
+                    } else if needs_att {
+                        Style::default()
+                            .fg(Color::Red)
+                            .add_modifier(ratatui::style::Modifier::BOLD)
+                    } else if done_unacked {
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(ratatui::style::Modifier::BOLD)
+                    } else {
+                        row_style
+                    };
+                    let status_span_style = if Some(pi) == sel_pi {
+                        if needs_input {
+                            row_style.fg(Color::Yellow)
+                        } else if needs_att {
+                            row_style.fg(Color::Red)
+                        } else if done_unacked {
+                            row_style.fg(Color::Green)
+                        } else {
+                            row_style
+                        }
+                    } else {
+                        let (base_fg, is_bold) = if let Some(ph) = agent_phase {
+                            match ph {
+                                AgentPhase::Working => (Color::Cyan, true),
+                                AgentPhase::NeedsInput => (Color::Yellow, true),
+                                AgentPhase::Done => (Color::Green, true),
+                                AgentPhase::Idle => (Color::DarkGray, false),
+                            }
+                        } else if is_running {
+                            (Color::Green, true)
+                        } else if status == "Starting" {
+                            (Color::Cyan, true)
+                        } else if needs_att {
+                            (Color::Red, true)
+                        } else {
+                            (Color::DarkGray, false)
+                        };
+                        let mut st = Style::default().fg(base_fg);
+                        if is_bold {
+                            st = st.add_modifier(ratatui::style::Modifier::BOLD);
+                        }
+                        st
+                    };
+                    let detail_style = if Some(pi) == sel_pi {
+                        Style::default()
+                            .remove_modifier(ratatui::style::Modifier::BOLD)
+                            .add_modifier(ratatui::style::Modifier::REVERSED)
+                    } else {
+                        Style::default().add_modifier(ratatui::style::Modifier::DIM)
+                    };
+                    let tree_style = if Some(pi) == sel_pi {
+                        row_style
+                    } else {
+                        Style::default().fg(Color::DarkGray)
+                    };
+                    if collapsed {
+                        let icon_str = if let Some(ph) = agent_phase {
+                            ph.icon(self.tick).0
+                        } else if is_running || status == "Starting" {
+                            spinner_frame(self.tick).to_string()
+                        } else {
+                            status_glyph(status, self.tick).to_string()
+                        };
+                        let num_str = if n < 10 {
+                            format!("{n} ")
+                        } else {
+                            format!("{n:>2}")
+                        };
+                        let badge_span = if needs_att {
+                            Span::styled(" !", status_span_style)
+                        } else if tree.contains('★') {
+                            Span::styled(" ★", tree_style)
+                        } else if p.pinned {
+                            Span::styled(" *", row_style)
+                        } else {
+                            Span::raw("  ")
+                        };
+                        let num_style = if needs_input {
+                            mark_style
+                        } else {
+                            row_name_style(Some(pi) == sel_pi, status, p.kind)
+                        };
+                        let row = ListItem::new(Line::from(vec![
+                            Span::styled(mark, mark_style),
+                            Span::styled(num_str, num_style),
+                            Span::styled(icon_str, status_span_style),
+                            badge_span,
+                        ]));
+                        window.push(if Some(pi) == sel_pi {
+                            row.style(selected_row_style())
+                        } else {
+                            row
+                        });
+                        continue;
+                    }
+                    let pin = if p.pinned { "*" } else { "" };
+                    let retry = if p.kind == Kind::Service && p.restart_on_crash {
+                        "~"
+                    } else {
+                        ""
+                    };
+                    let shown =
+                        sanitize_chrome_line(&format!("{tree}{}{pin}{retry}", live_name(p, fg)));
+                    let shown_name: &str = &shown;
+                    let prefix = format!("{mark}{n} ");
+                    let status_full = if let Some(ph) = agent_phase {
+                        ph.icon(self.tick).0
+                    } else if status == "Starting" {
+                        format!("{}", spinner_frame(self.tick))
+                    } else {
+                        format!("{}", status_glyph(status, self.tick))
+                    };
+                    let (status_w, name_w, detail_w) = row_widths(
+                        inner_w,
+                        prefix.chars().count(),
+                        width(&status_full),
+                        width(shown_name),
+                    );
+                    let detail_fit = if detail_w > 0 {
+                        let mut detail = String::new();
+                        if !is_running && status != "Stopped" {
+                            detail.push(' ');
+                            detail.push_str(status);
+                        }
+                        if is_running {
+                            if let Some(s) = sess {
+                                if let Some(u) = s.usage {
+                                    if over_mem_limit(u, self.cfg.mem_limit_bytes()) {
+                                        detail.push_str(" · !MEM");
+                                    }
+                                }
+                                if p.kind == Kind::Agent {
+                                    let quiet = s.last_output.map(|t| t.elapsed().as_secs());
+                                    if let Some(note) = idle_note(s.phase(), quiet) {
+                                        detail.push_str(" · ");
+                                        detail.push_str(&note);
+                                    } else if s.phase() == AgentPhase::Done && !s.acked {
+                                        detail.push_str(" · new");
+                                    }
+                                    if let Some(note) = s
+                                        .claude_usage
+                                        .as_ref()
+                                        .and_then(|(u, _)| crate::usage::sidebar_note(u))
+                                    {
+                                        detail.push_str(" · ");
+                                        detail.push_str(&note);
+                                    }
+                                }
+                                if let Some(started) = s.started {
+                                    detail.push(' ');
+                                    detail.push_str(&uptime_label(started.elapsed().as_secs()));
+                                }
+                                if let Some(u) = s.usage {
+                                    detail.push_str(" · ");
+                                    detail.push_str(&usage_label(u));
+                                }
+                            }
+                        }
+                        if let Some(b) = self.branch_of(pi) {
+                            detail.push_str(" ⎇");
+                            detail.push_str(b);
+                        }
+                        if k == Kind::Service && !is_bare_shell(&p.command) {
+                            detail.push(' ');
+                            detail.push_str(&p.command.join(" "));
+                        } else if let Some(tag) = agent_tag(p) {
+                            detail.push(' ');
+                            detail.push_str(tag);
+                        }
+                        if let Some((host, _)) = remote(&p.path) {
+                            let short_host = host.rsplit('@').next().unwrap_or(host);
+                            detail.push_str(&format!(" @{short_host}"));
+                        }
+                        fit(&sanitize_chrome_line(&detail), detail_w)
+                    } else {
+                        String::new()
+                    };
+                    let name_fit = fit(shown_name, name_w);
+                    let lines_w = tree.chars().take_while(|&c| c != '★').count();
+                    let split = name_fit
+                        .char_indices()
+                        .nth(lines_w)
+                        .map_or(name_fit.len(), |(at, _)| at);
+                    let (name_head, name_tail) =
+                        (name_fit[..split].to_string(), name_fit[split..].to_string());
+                    let row = ListItem::new(Line::from(vec![
+                        Span::styled(mark, mark_style),
+                        Span::styled(format!("{n} "), row_style),
+                        Span::styled(fit(&status_full, status_w), status_span_style),
+                        Span::raw(" "),
+                        Span::styled(name_head, tree_style),
+                        Span::styled(
+                            name_tail,
+                            if needs_input && Some(pi) != sel_pi {
+                                mark_style
+                            } else {
+                                row_name_style(Some(pi) == sel_pi, status, p.kind)
+                            },
+                        ),
+                        Span::styled(detail_fit, detail_style),
+                    ]));
+                    window.push(if Some(pi) == sel_pi {
+                        row.style(selected_row_style())
+                    } else {
+                        row
+                    });
+                }
+            }
+        }
         let mut block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)

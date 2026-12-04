@@ -33,8 +33,11 @@ impl App {
             );
             return;
         }
-        if let Err(e) = crate::worktree::repo_root(&p.path) {
-            self.message = (e, Notice::Info);
+        if crate::worktree::head_branch(&p.path).is_none() {
+            self.message = (
+                format!("{} is not in a git repository", p.name),
+                Notice::Info,
+            );
             return;
         }
         self.send_buf.clear();
@@ -792,15 +795,7 @@ impl App {
     }
 
     pub(super) fn open_procs(&mut self) {
-        let mut p = ProcList {
-            items: top_processes(PROC_ROWS),
-            sel: 0,
-            confirm: None,
-            top: Default::default(),
-            cmd: None,
-        };
-        p.load_cmd();
-        self.procs = Some(p);
+        self.procs = Some(ProcList::open());
     }
 
     pub(super) fn key_procs(&mut self, k: KeyEvent) {
@@ -811,23 +806,15 @@ impl App {
         // A pending kill takes only the answer; anything but `y` cancels.
         if let Some(t) = p.confirm.take() {
             if confirm_destructive_key(k.code) == Some(true) {
-                // Re-resolve the PID now: the row may be stale and PIDs get
-                // recycled, so a stale row must not kill an unrelated tree.
+                // Re-resolve the PID on the worker: the row may be stale and PIDs
+                // get recycled, so a stale row must not kill an unrelated tree.
                 let recorded = p
                     .cmd
                     .as_ref()
-                    .and_then(|(cpid, cmd)| (*cpid == t.pid).then_some(cmd.as_deref()).flatten());
-                match kill_recheck(t.pid, recorded) {
-                    Some(why) => {
-                        self.message = (format!("Not killing {}: {why}", t.name), Notice::Warn);
-                        p.refresh();
-                    }
-                    None => {
-                        kill_trees(&[t.pid]);
-                        self.message = (format!("Killed {} ({})", t.name, t.pid), Notice::Info);
-                        p.refresh();
-                    }
-                }
+                    .and_then(|(cpid, cmd)| (*cpid == t.pid).then_some(cmd.as_deref()).flatten())
+                    .map(str::to_string);
+                p.kill(t.pid, t.name, recorded);
+                self.message = ("Checking and stopping process…".to_string(), Notice::Info);
             }
             return;
         }
@@ -842,7 +829,7 @@ impl App {
             KeyCode::End => p.sel = last,
             KeyCode::Char('r') => {
                 p.refresh();
-                self.message = ("Process list refreshed.".to_string(), Notice::Info);
+                self.message = ("Refreshing process list…".to_string(), Notice::Info);
             }
             KeyCode::Char('x') | KeyCode::Char('d') | KeyCode::Delete => {
                 if let Some(t) = p.items.get(p.sel) {
@@ -859,15 +846,6 @@ impl App {
         if let Some(p) = self.procs.as_mut() {
             p.load_cmd();
         }
-    }
-
-    /// The squad project whose session `it` runs inside, if any.
-    pub(super) fn proc_owner(&self, it: &ProcInfo) -> Option<&str> {
-        self.sessions.iter().enumerate().find_map(|(pi, slot)| {
-            let pid = slot.as_ref()?.child.process_id()?;
-            (pid == it.pid || it.ancestors.contains(&pid))
-                .then(|| self.cfg.projects.get(pi).map(|p| p.name.as_str()))?
-        })
     }
 
     /// The update is installed: `y` restarts squad into it (stopping the

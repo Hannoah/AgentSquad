@@ -238,7 +238,12 @@ impl App {
         f.render_widget(block, panel);
         if let Some(s) = sel_session {
             let screen = s.parser.screen();
-            s.paint(f.buffer_mut(), inner);
+            s.paint_cached(
+                &mut self.pane_cache.borrow_mut(),
+                sel_pi.unwrap_or(usize::MAX),
+                f.buffer_mut(),
+                inner,
+            );
             if self.search.active && self.search.pi == sel_pi && !self.search.buf.is_empty() {
                 let active_match = self.search.matches.get(self.search.idx).copied();
                 let other_hit = Style::default().bg(Color::Yellow).fg(Color::Black);

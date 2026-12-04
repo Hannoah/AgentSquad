@@ -36,7 +36,9 @@ pub enum Done {
 /// Run git in `dir`; stdout on success, git's own message on failure.
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(dir);
+    cmd.args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // no console flash
     let out = cmd.output().map_err(|e| format!("Cannot run git: {e}"))?;
@@ -151,17 +153,25 @@ pub fn create(project: &Path, branch: &str) -> Result<PathBuf, String> {
 /// The worktree folder holding `path` when it is a linked worktree (not the
 /// repository's main checkout).
 pub fn linked_root(path: &Path) -> Option<PathBuf> {
-    let git_dir = git(path, &["rev-parse", "--absolute-git-dir"]).ok()?;
-    let common = git(
+    let out = git(
         path,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+        ],
     )
     .ok()?;
-    let same = native(&git_dir) == native(&common);
-    if same {
+    let mut lines = out.lines().map(str::trim);
+    let git_dir = lines.next()?;
+    let common = lines.next()?;
+    let toplevel = lines.next()?;
+    if native(git_dir) == native(common) {
         return None;
     }
-    repo_root(path).ok()
+    Some(native(toplevel))
 }
 
 /// Remove the linked worktree holding `path`, for removed project `name`.
@@ -177,6 +187,10 @@ pub fn remove(path: &Path, name: &str) -> Result<PathBuf, String> {
     }
     // Run from the main repository: a worktree cannot remove itself.
     let main = main_checkout(&root)?;
+    remove_verified(path, &root, &main, name)
+}
+
+fn remove_verified(path: &Path, root: &Path, main: &Path, name: &str) -> Result<PathBuf, String> {
     let ledger = path.join(crate::ledger::DIR);
     if ledger.is_dir() {
         let archive = main.join(crate::ledger::DIR).join("archive");
@@ -198,13 +212,13 @@ pub fn remove(path: &Path, name: &str) -> Result<PathBuf, String> {
         }
         copy_tree(&ledger, &to)
             .map_err(|e| format!("cannot keep its history in {}: {e}", to.display()))?;
-        let _ = crate::ledger::exclude_from_git(&main);
+        let _ = crate::ledger::exclude_from_git(main);
     }
     let root_s = root.to_string_lossy().into_owned();
     // Checked above: the only untracked files are squad's own, which a
     // plain `worktree remove` would still refuse.
-    git(&main, &["worktree", "remove", "--force", "--", &root_s])?;
-    Ok(root)
+    git(main, &["worktree", "remove", "--force", "--", &root_s])?;
+    Ok(root.to_path_buf())
 }
 
 /// Does `git status --porcelain -uall` list nothing but files squad writes
@@ -336,6 +350,10 @@ pub struct Merged {
 /// the person's beyond commits (squad's own files aside). A merge that
 /// conflicts is aborted, so either the branch is merged or nothing changed.
 pub fn merge_back(path: &Path) -> Result<Merged, String> {
+    merge_back_with_root(path).map(|(m, _)| m)
+}
+
+fn merge_back_with_root(path: &Path) -> Result<(Merged, PathBuf), String> {
     let root = linked_root(path).ok_or("Not a linked git worktree")?;
     let branch = branch(&root).ok_or("The worktree is not on a branch")?;
     if !only_squad_files(&git(&root, &["status", "--porcelain", "-uall"])?) {
@@ -361,7 +379,7 @@ pub fn merge_back(path: &Path) -> Result<Merged, String> {
             "Merging {branch} into {base} failed ({e}); nothing changed"
         ));
     }
-    Ok(Merged { branch, base, main })
+    Ok((Merged { branch, base, main }, root))
 }
 
 /// Delete `branch` in the repository at `main` once it is merged (`-d`
@@ -373,9 +391,9 @@ pub fn delete_merged_branch(main: &Path, branch: &str) -> Result<(), String> {
 /// Merge back, then remove the worktree and the merged branch: the whole
 /// `J` action, run on a worker. `Ok((note, removed))`.
 pub fn merge_back_and_remove(path: &Path, name: &str) -> Result<(String, bool), String> {
-    let m = merge_back(path)?;
+    let (m, root) = merge_back_with_root(path)?;
     let done = format!("Merged {} into {}", m.branch, m.base);
-    match remove(path, name) {
+    match remove_verified(path, &root, &m.main, name) {
         Ok(_) => {
             let note = match delete_merged_branch(&m.main, &m.branch) {
                 Ok(()) => format!("{done}; removed {name}, its worktree and branch"),

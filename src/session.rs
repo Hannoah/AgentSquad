@@ -19,13 +19,12 @@ use ratatui::{
 };
 use std::{
     borrow::Cow,
-    cell::RefCell,
     fmt,
     io::{Read, Write},
     num::NonZero,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver},
+        mpsc, Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -652,22 +651,33 @@ fn find_row_matches_into(
     }
 }
 
-/// The pane as last painted, reused until the screen changes.
-struct RenderCache {
+/// The pane as last painted, reused across sessions on the UI thread.
+pub(crate) struct RenderCache {
+    pi: usize,
     gen: u64,
     area: Rect,
     buf: Buffer,
 }
 
+const PTY_BUF_CAP: usize = 512 * 1024;
+
+struct PtyBuf {
+    inner: Mutex<PtyBufInner>,
+    space: Condvar,
+}
+
+struct PtyBufInner {
+    buf: Vec<u8>,
+    eof: bool,
+    closed: bool,
+}
+
 pub struct Session {
     pub master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
-    // Fields drop in this order: `rx` before `writer`. Closing the channel
-    // lets the reader drain the pty (see `spawn`), and the writer's drop
-    // writes a newline and EOF whose echo needs room in the pty's output
-    // queue; with a full channel and nobody reading, that write never returns.
-    pub rx: Receiver<Vec<u8>>,
-    pub writer: Box<dyn Write + Send>,
+    pty_buf: Arc<PtyBuf>,
+    drain_buf: Vec<u8>,
+    input_tx: mpsc::SyncSender<Vec<u8>>,
     pub parser: vt100::Parser,
     pub status: SessionStatus,
     pub scroll: usize,
@@ -735,7 +745,6 @@ pub struct Session {
     task_prompts: Vec<String>,
     /// squad typed the SITREP reminder after the last task (`nudge_unrecorded`).
     nudged: bool,
-    render: RefCell<Option<RenderCache>>,
 }
 impl Session {
     pub fn spawn(p: &Project, rows: u16, cols: u16) -> Result<Self> {
@@ -820,19 +829,43 @@ impl Session {
         if ledger.is_some() {
             ledger::event(&p.path, &format!("start {}", p.name));
         }
-        // Bounded queue: at most 32 * 16 KiB of pending output per session.
-        let (tx, rx) = mpsc::sync_channel(32);
+        // Coalescing double-buffer capped at `PTY_BUF_CAP` bytes per session.
+        let pty_buf = Arc::new(PtyBuf {
+            inner: Mutex::new(PtyBufInner {
+                buf: Vec::new(),
+                eof: false,
+                closed: false,
+            }),
+            space: Condvar::new(),
+        });
+        let reader_buf = Arc::clone(&pty_buf);
         thread::spawn(move || {
-            let mut buf = [0u8; 16 * 1024];
-            let mut listening = true;
+            let mut raw = [0u8; 16 * 1024];
             loop {
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    // Once the session is gone, keep draining until the pty
-                    // closes: a full output queue would block the writer's
-                    // final EOF (and a flooding program) forever.
-                    Ok(n) if listening => listening = tx.send(buf[..n].to_vec()).is_ok(),
-                    Ok(_) => {}
+                match reader.read(&mut raw) {
+                    Ok(0) | Err(_) => {
+                        let mut g = reader_buf.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        g.eof = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        let mut g = reader_buf.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        while !g.closed && g.buf.len() >= PTY_BUF_CAP {
+                            g = reader_buf.space.wait(g).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if !g.closed {
+                            g.buf.extend_from_slice(&raw[..n]);
+                        }
+                    }
+                }
+            }
+        });
+        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(64);
+        thread::spawn(move || {
+            let mut writer = writer;
+            for bytes in input_rx {
+                if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                    break;
                 }
             }
         });
@@ -841,8 +874,9 @@ impl Session {
         Ok(Self {
             master: pair.master,
             child,
-            writer,
-            rx,
+            pty_buf,
+            drain_buf: Vec::new(),
+            input_tx,
             parser: vt100::Parser::new(
                 NonZero::new(rows.max(1)).unwrap(),
                 NonZero::new(cols.max(1)).unwrap(),
@@ -890,7 +924,6 @@ impl Session {
             input_line_buf: String::new(),
             task_prompts: Vec::new(),
             nudged: false,
-            render: RefCell::new(None),
         })
     }
     /// The last `n` rows of the live screen (whatever the scroll position)
@@ -1064,27 +1097,38 @@ impl Session {
         const WAIT_EVERY: Duration = Duration::from_millis(200);
         let mut changed = false;
         let mut received_output = false;
-        for i in 0..64 {
-            match self.rx.try_recv() {
-                Ok(bytes) => {
-                    self.parser.process(&bytes);
-                    // The terminal repaints after a resize; that is not the agent working.
-                    if self.resized.is_none_or(|t| t.elapsed() >= RESIZE_ECHO) {
-                        self.last_output = Some(Instant::now());
-                        self.had_activity = true;
-                    }
-                    received_output = true;
-                    changed = true;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pty_eof = true;
-                    break;
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
+        if self.drain_buf.is_empty() {
+            let mut g = self.pty_buf.inner.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::swap(&mut self.drain_buf, &mut g.buf);
+            if g.eof {
+                self.pty_eof = true;
             }
-            if i & 3 == 3 && Instant::now() >= deadline {
+            drop(g);
+            self.pty_buf.space.notify_one();
+        }
+        let mut consumed = 0usize;
+        while consumed < self.drain_buf.len() {
+            let end = (consumed + 16 * 1024).min(self.drain_buf.len());
+            self.parser.process(&self.drain_buf[consumed..end]);
+            consumed = end;
+            // The terminal repaints after a resize; that is not the agent working.
+            if self.resized.is_none_or(|t| t.elapsed() >= RESIZE_ECHO) {
+                self.last_output = Some(Instant::now());
+                self.had_activity = true;
+            }
+            received_output = true;
+            changed = true;
+            if Instant::now() >= deadline {
                 break;
             }
+        }
+        if consumed == self.drain_buf.len() {
+            self.drain_buf.clear();
+            if self.drain_buf.capacity() > 128 * 1024 {
+                self.drain_buf.shrink_to(32 * 1024);
+            }
+        } else if consumed > 0 {
+            self.drain_buf.drain(..consumed);
         }
         if received_output {
             self.gen += 1;
@@ -1268,8 +1312,9 @@ impl Session {
         Ok(())
     }
     pub fn input(&mut self, bytes: &[u8]) -> Result<()> {
-        self.writer.write_all(bytes)?;
-        self.writer.flush()?;
+        self.input_tx
+            .try_send(bytes.to_vec())
+            .map_err(|_| anyhow::anyhow!("session stdin busy or closed"))?;
         self.record_input_for_history(bytes);
         self.last_input = Some(Instant::now());
         self.had_activity = true;
@@ -1318,15 +1363,16 @@ impl Session {
     pub fn take_task_prompts(&mut self) -> Vec<String> {
         std::mem::take(&mut self.task_prompts)
     }
-    /// Capture all new PTY scrollback/screen lines added since the previous snapshot.
+    /// Capture new PTY scrollback/screen lines added since the previous snapshot
+    /// (bounded to the newest 2,500 lines so large scrollbacks stay O(1)).
     pub fn capture_new_output(&mut self) -> String {
         let saved = self.parser.screen().scrollback();
         let total_sb = self.parser.screen().scrollback_len();
         let (rows_nz, cols_nz) = self.parser.screen().size();
         let (rows, cols) = (usize::from(rows_nz.get()), cols_nz.get());
         let total_lines = total_sb + rows;
-        let mut all_lines = Vec::with_capacity(total_lines);
-        let mut start = 0usize;
+        let mut start = total_lines.saturating_sub(2_500);
+        let mut all_lines = Vec::with_capacity(total_lines - start);
         while start < total_lines {
             let sb = total_sb.saturating_sub(start);
             self.parser.screen_mut().set_scrollback(sb);
@@ -1477,15 +1523,19 @@ impl Session {
         self.scroll = 0;
         self.parser.screen_mut().set_scrollback(0);
     }
-    /// Paint the terminal screen into `buf` at `area`. Cells are populated
-    /// directly into the cached `Buffer` (reusing its allocation when `area`
-    /// matches) and blitted row-by-row so spinner ticks copy without allocating
-    /// intermediate `Line`/`Span`/`String` buffers.
-    pub fn paint(&self, buf: &mut Buffer, area: Rect) {
-        let mut cache = self.render.borrow_mut();
+    /// Paint the terminal screen into `buf` at `area`, reusing a single shared
+    /// `RenderCache` across sessions so unselected/exited sessions hold zero
+    /// cached buffer memory.
+    pub(crate) fn paint_cached(
+        &self,
+        cache: &mut Option<RenderCache>,
+        pi: usize,
+        buf: &mut Buffer,
+        area: Rect,
+    ) {
         let fresh = cache
             .as_ref()
-            .is_some_and(|c| c.gen == self.gen && c.area == area);
+            .is_some_and(|c| c.pi == pi && c.gen == self.gen && c.area == area);
         if !fresh {
             let mut cells = match cache.take() {
                 Some(mut prev) if prev.area == area => {
@@ -1496,6 +1546,7 @@ impl Session {
             };
             paint_screen_to_buffer(self.parser.screen(), &mut cells, area);
             *cache = Some(RenderCache {
+                pi,
                 gen: self.gen,
                 area,
                 buf: cells,
@@ -1518,6 +1569,10 @@ impl Session {
                     .clone_from_slice(&c.buf.content[src_start..src_start + row_len]);
             }
         }
+    }
+    /// Paint the terminal screen directly into `buf` at `area`.
+    pub fn paint(&self, buf: &mut Buffer, area: Rect) {
+        paint_screen_to_buffer(self.parser.screen(), buf, area);
     }
 }
 
@@ -1624,6 +1679,12 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        {
+            let mut g = self.pty_buf.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.closed = true;
+            g.buf.clear();
+        }
+        self.pty_buf.space.notify_one();
         if let Some(f) = &self.hook_file {
             let _ = std::fs::remove_file(f);
             let _ = std::fs::remove_file(crate::usage::snapshot_path(f));

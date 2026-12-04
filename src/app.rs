@@ -62,25 +62,170 @@ pub(crate) struct ProcList {
     top: std::cell::Cell<usize>,
     /// Full command line of the picked process, read when the pick changes.
     cmd: Option<(u32, Option<String>)>,
+    refreshing: bool,
+    loading_cmd: bool,
+    tx: mpsc::Sender<ProcReq>,
+    rx: mpsc::Receiver<ProcReply>,
 }
+
+enum ProcReq {
+    Refresh,
+    Cmd(u32),
+    Kill {
+        pid: u32,
+        name: String,
+        recorded: Option<String>,
+    },
+}
+
+enum ProcReply {
+    List(Vec<ProcInfo>),
+    Cmd(u32, Option<String>),
+    KillDone {
+        msg: String,
+        notice: Notice,
+        items: Vec<ProcInfo>,
+    },
+}
+
+fn proc_worker(rx: mpsc::Receiver<ProcReq>, tx: mpsc::Sender<ProcReply>) {
+    while let Ok(first) = rx.recv() {
+        // Coalesce queued Refresh/Cmd requests (e.g. holding j/k) so only the
+        // newest of each kind runs, while executing any Kill in order.
+        let mut refresh = false;
+        let mut cmd_pid = None;
+        let mut kills = Vec::new();
+        for req in std::iter::once(first).chain(rx.try_iter()) {
+            match req {
+                ProcReq::Refresh => refresh = true,
+                ProcReq::Cmd(pid) => cmd_pid = Some(pid),
+                ProcReq::Kill {
+                    pid,
+                    name,
+                    recorded,
+                } => kills.push((pid, name, recorded)),
+            }
+        }
+        for (pid, name, recorded) in kills {
+            let (msg, notice) = match kill_recheck(pid, recorded.as_deref()) {
+                Some(why) => (format!("Not killing {name}: {why}"), Notice::Warn),
+                None => {
+                    kill_trees(&[pid]);
+                    (format!("Killed {name} ({pid})"), Notice::Info)
+                }
+            };
+            let items = top_processes(PROC_ROWS);
+            if tx.send(ProcReply::KillDone { msg, notice, items }).is_err() {
+                return;
+            }
+            refresh = false;
+        }
+        if refresh {
+            let items = top_processes(PROC_ROWS);
+            if tx.send(ProcReply::List(items)).is_err() {
+                return;
+            }
+        }
+        if let Some(pid) = cmd_pid {
+            let cmd = command_line(pid);
+            if tx.send(ProcReply::Cmd(pid, cmd)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 impl ProcList {
-    /// Read the picked process's command line unless it is already held.
+    pub(crate) fn open() -> Self {
+        let (tx, worker_rx) = mpsc::channel();
+        let (worker_tx, rx) = mpsc::channel();
+        thread::spawn(move || proc_worker(worker_rx, worker_tx));
+        let mut p = Self {
+            items: Vec::new(),
+            sel: 0,
+            confirm: None,
+            top: Default::default(),
+            cmd: None,
+            refreshing: false,
+            loading_cmd: false,
+            tx,
+            rx,
+        };
+        p.refresh();
+        p
+    }
+
+    /// Ask the worker for the picked process's command line unless already held.
     fn load_cmd(&mut self) {
         let Some(it) = self.items.get(self.sel) else {
             return;
         };
         if self.cmd.as_ref().is_none_or(|(pid, _)| *pid != it.pid) {
-            self.cmd = Some((it.pid, command_line(it.pid)));
+            self.loading_cmd = true;
+            let _ = self.tx.send(ProcReq::Cmd(it.pid));
         }
     }
-    /// Reload the process list while keeping the same PID selected if still alive.
+
+    /// Ask the worker to reload the process list.
     fn refresh(&mut self) {
-        let prev_pid = self.items.get(self.sel).map(|it| it.pid);
-        self.items = top_processes(PROC_ROWS);
-        self.sel = prev_pid
-            .and_then(|pid| self.items.iter().position(|it| it.pid == pid))
-            .unwrap_or_else(|| self.sel.min(self.items.len().saturating_sub(1)));
-        self.load_cmd();
+        self.refreshing = true;
+        let _ = self.tx.send(ProcReq::Refresh);
+    }
+
+    fn kill(&mut self, pid: u32, name: String, recorded: Option<String>) {
+        self.refreshing = true;
+        let _ = self.tx.send(ProcReq::Kill {
+            pid,
+            name,
+            recorded,
+        });
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.refreshing || self.loading_cmd
+    }
+
+    /// Drain worker replies. Returns `(dirty, optional_status_message)`.
+    pub(crate) fn poll(&mut self) -> (bool, Option<(String, Notice)>) {
+        let mut changed = false;
+        let mut msg = None;
+        while let Ok(reply) = self.rx.try_recv() {
+            match reply {
+                ProcReply::List(items) => {
+                    let prev_pid = self.items.get(self.sel).map(|it| it.pid);
+                    self.items = items;
+                    self.sel = prev_pid
+                        .and_then(|pid| self.items.iter().position(|it| it.pid == pid))
+                        .unwrap_or_else(|| self.sel.min(self.items.len().saturating_sub(1)));
+                    self.refreshing = false;
+                    self.load_cmd();
+                    changed = true;
+                }
+                ProcReply::Cmd(pid, cmd) => {
+                    self.loading_cmd = false;
+                    if self.items.get(self.sel).is_some_and(|it| it.pid == pid) {
+                        self.cmd = Some((pid, cmd));
+                        changed = true;
+                    }
+                }
+                ProcReply::KillDone {
+                    msg: m,
+                    notice,
+                    items,
+                } => {
+                    let prev_pid = self.items.get(self.sel).map(|it| it.pid);
+                    self.items = items;
+                    self.sel = prev_pid
+                        .and_then(|pid| self.items.iter().position(|it| it.pid == pid))
+                        .unwrap_or_else(|| self.sel.min(self.items.len().saturating_sub(1)));
+                    self.refreshing = false;
+                    self.load_cmd();
+                    msg = Some((m, notice));
+                    changed = true;
+                }
+            }
+        }
+        (changed, msg)
     }
 }
 /// Rows the memory monitor lists.
@@ -707,6 +852,7 @@ pub(crate) struct App {
     pub(crate) gsearch: Option<GSearch>,
     /// The memory monitor (`M`), open over the manager.
     pub(crate) procs: Option<ProcList>,
+    pub(crate) pane_cache: std::cell::RefCell<Option<RenderCache>>,
     /// Shared vaults & active unified vault modal (`E`/`K`/`T`/`R` or Add form).
     pub(crate) env_vault: EnvVault,
     pub(crate) skills_vault: SkillVault,
@@ -898,6 +1044,7 @@ impl App {
             history: None,
             gsearch: None,
             procs: None,
+            pane_cache: std::cell::RefCell::new(None),
             env_vault,
             skills_vault,
             tools_vault,
@@ -1452,6 +1599,15 @@ impl App {
         while let Ok(started) = self.start_rx.try_recv() {
             self.finish_start(started);
         }
+        if let Some(p) = self.procs.as_mut() {
+            let (changed, msg) = p.poll();
+            if changed {
+                self.dirty = true;
+            }
+            if let Some(m) = msg {
+                self.message = m;
+            }
+        }
         if self.git_view.as_mut().is_some_and(GitView::poll) {
             self.dirty = true;
         }
@@ -1683,12 +1839,15 @@ impl App {
                     }
                     let projects = &self.cfg.projects;
                     if let Some(c) = superior(projects, pi) {
-                        ledger::report(
-                            &projects[c].path,
-                            &projects[pi].path,
-                            &projects[pi].name,
-                            &projects[c].name,
+                        let (c_path, p_path, p_name, c_name) = (
+                            projects[c].path.clone(),
+                            projects[pi].path.clone(),
+                            projects[pi].name.clone(),
+                            projects[c].name.clone(),
                         );
+                        thread::spawn(move || {
+                            ledger::report(&c_path, &p_path, &p_name, &c_name);
+                        });
                     }
                 }
                 // The work history: squad files it once a task completes (not on intermediate questions).
@@ -1873,6 +2032,7 @@ impl App {
             || self.dirty
             || !self.starting.is_empty()
             || self.git_view.as_ref().is_some_and(GitView::busy)
+            || self.procs.as_ref().is_some_and(ProcList::busy)
         {
             Duration::from_millis(10)
         } else if self.sampling {
@@ -2200,10 +2360,34 @@ impl History {
         self.scroll = 0;
         self.cached_rows.set((0, 0));
         self.text = self.current().map_or_else(String::new, |(_, p)| {
-            let t = std::fs::read_to_string(p).unwrap_or_else(|e| format!("Cannot read: {e}"));
+            const TAIL_BYTES: usize = 400_000;
+            let raw = match std::fs::File::open(p) {
+                Ok(mut f) => {
+                    use std::io::{Read, Seek, SeekFrom};
+                    let len = f.metadata().map_or(0, |m| m.len());
+                    if len > TAIL_BYTES as u64 {
+                        let mut buf = Vec::with_capacity(TAIL_BYTES);
+                        if f.seek(SeekFrom::End(-(TAIL_BYTES as i64))).is_ok()
+                            && f.read_to_end(&mut buf).is_ok()
+                        {
+                            let mut skip = 0;
+                            while skip < buf.len() && (buf[skip] & 0xC0) == 0x80 {
+                                skip += 1;
+                            }
+                            String::from_utf8_lossy(&buf[skip..]).into_owned()
+                        } else {
+                            std::fs::read_to_string(p)
+                                .unwrap_or_else(|e| format!("Cannot read: {e}"))
+                        }
+                    } else {
+                        std::fs::read_to_string(p).unwrap_or_else(|e| format!("Cannot read: {e}"))
+                    }
+                }
+                Err(e) => format!("Cannot read: {e}"),
+            };
             // Agent-written files are untrusted terminal input: strip control
             // characters so escape sequences cannot reach the outer terminal.
-            let t = sanitize_chrome_text(&t);
+            let t = sanitize_chrome_text(&raw);
             // Daily logs grow at the end: keep the newest part, not the oldest.
             let skip = t.chars().count().saturating_sub(200_000);
             t.chars().skip(skip).collect()

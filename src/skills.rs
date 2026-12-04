@@ -351,28 +351,44 @@ fn expected_skill_tree(entry: &SkillEntry) -> Result<BTreeMap<PathBuf, Vec<u8>>>
     Ok(files)
 }
 
-fn read_dir_tree(root: &Path) -> Option<BTreeMap<PathBuf, Vec<u8>>> {
+/// True when `root` is a directory whose recursive file tree matches `expected`
+/// byte-for-byte. Checks file sizes first so mismatched files are never read,
+/// and compares matching-size files one at a time instead of loading the entire
+/// directory tree into memory.
+fn dir_matches_tree(root: &Path, expected: &BTreeMap<PathBuf, Vec<u8>>) -> bool {
     if !root.is_dir() {
-        return None;
+        return false;
     }
-    let mut out = BTreeMap::new();
-    fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) -> Option<()> {
+    fn walk(
+        base: &Path,
+        cur: &Path,
+        expected: &BTreeMap<PathBuf, Vec<u8>>,
+        seen: &mut usize,
+    ) -> Option<()> {
         for entry in fs::read_dir(cur).ok()? {
             let entry = entry.ok()?;
             let path = entry.path();
             let ft = entry.file_type().ok()?;
             if ft.is_dir() {
-                walk(base, &path, out)?;
+                walk(base, &path, expected, seen)?;
             } else if ft.is_file() {
-                let rel = path.strip_prefix(base).ok()?.to_path_buf();
+                let rel = path.strip_prefix(base).ok()?;
+                let want = expected.get(rel)?;
+                let len = entry.metadata().ok()?.len();
+                if len != want.len() as u64 {
+                    return None;
+                }
                 let bytes = fs::read(&path).ok()?;
-                out.insert(rel, bytes);
+                if bytes != *want {
+                    return None;
+                }
+                *seen += 1;
             }
         }
         Some(())
     }
-    walk(root, root, &mut out)?;
-    Some(out)
+    let mut seen = 0usize;
+    walk(root, root, expected, &mut seen).is_some() && seen == expected.len()
 }
 
 /// Inspect `<dir>/.agents/skills` and `<dir>/.claude/skills` against `vault`.
@@ -405,18 +421,19 @@ pub fn read_project_skills(dir: &Path, vault: &SkillVault) -> ProjectSkills {
     state.local_only = local_set.into_iter().collect();
 
     for entry in &vault.skills {
-        let trees: Vec<Option<BTreeMap<PathBuf, Vec<u8>>>> = SKILL_ROOTS
+        let present = SKILL_ROOTS
             .iter()
-            .map(|r| read_dir_tree(&dir.join(r).join(&entry.name)))
-            .collect();
-        let present = trees.iter().filter(|t| t.is_some()).count();
+            .filter(|r| dir.join(r).join(&entry.name).is_dir())
+            .count();
         if present == 0 {
             continue;
         }
         let sync = match expected_skill_tree(entry) {
             Ok(want)
                 if present == SKILL_ROOTS.len()
-                    && trees.iter().all(|t| t.as_ref() == Some(&want)) =>
+                    && SKILL_ROOTS
+                        .iter()
+                        .all(|r| dir_matches_tree(&dir.join(r).join(&entry.name), &want)) =>
             {
                 SyncState::Installed
             }
@@ -455,7 +472,11 @@ fn sync_skill_dir(
 /// Install or update `entries` into `<dir>/.agents/skills/<name>` and
 /// `<dir>/.claude/skills/<name>`, replacing whatever folder is there. Callers
 /// that did not ask the user go through `conflicts` first.
-fn apply_skills(dir: &Path, entries: &[SkillEntry]) -> Result<(usize, usize)> {
+fn apply_skills_precomputed(
+    dir: &Path,
+    entries: &[SkillEntry],
+    precomputed: &mut std::collections::HashMap<String, BTreeMap<PathBuf, Vec<u8>>>,
+) -> Result<(usize, usize)> {
     if entries.is_empty() {
         return Ok((0, 0));
     }
@@ -465,7 +486,10 @@ fn apply_skills(dir: &Path, entries: &[SkillEntry]) -> Result<(usize, usize)> {
     let mut added = 0usize;
     let mut updated = 0usize;
     for entry in entries {
-        let files = expected_skill_tree(entry)?;
+        let files = match precomputed.remove(&entry.name) {
+            Some(f) => f,
+            None => expected_skill_tree(entry)?,
+        };
         let src_dir = entry
             .source_path
             .as_deref()
@@ -491,18 +515,37 @@ fn apply_skills(dir: &Path, entries: &[SkillEntry]) -> Result<(usize, usize)> {
 /// what the vault installs: a hand edit, or the project's own skill under the
 /// same name. Replacing or deleting those needs the user's yes. An unreadable
 /// folder counts too, since it cannot be compared.
-fn conflicts(dir: &Path, vault: &SkillVault, names: &[String]) -> Vec<String> {
+fn conflicts_with_cache(
+    dir: &Path,
+    vault: &SkillVault,
+    names: &[String],
+    cache: &mut std::collections::HashMap<String, BTreeMap<PathBuf, Vec<u8>>>,
+) -> Vec<String> {
     names
         .iter()
         .filter(|name| {
-            let expected = vault
-                .skills
+            let has_any = SKILL_ROOTS
                 .iter()
-                .find(|s| s.name == **name)
-                .and_then(|e| expected_skill_tree(e).ok());
+                .any(|r| dir.join(r).join(name.as_str()).exists());
+            if !has_any {
+                return false;
+            }
+            if !cache.contains_key(name.as_str()) {
+                if let Some(tree) = vault
+                    .skills
+                    .iter()
+                    .find(|s| s.name == **name)
+                    .and_then(|e| expected_skill_tree(e).ok())
+                {
+                    cache.insert((*name).clone(), tree);
+                }
+            }
+            let Some(expected) = cache.get(name.as_str()) else {
+                return true;
+            };
             SKILL_ROOTS.iter().any(|r| {
                 let p = dir.join(r).join(name.as_str());
-                p.exists() && read_dir_tree(&p) != expected
+                p.exists() && !dir_matches_tree(&p, expected)
             })
         })
         .cloned()
@@ -533,14 +576,15 @@ pub fn apply_skill_names(
     overwrite: bool,
 ) -> Result<(usize, usize, Vec<String>)> {
     let mut entries = pick_entries(vault, names)?;
+    let mut cache = std::collections::HashMap::new();
     let skipped = if overwrite {
         Vec::new()
     } else {
         let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
-        conflicts(dir, vault, &names)
+        conflicts_with_cache(dir, vault, &names, &mut cache)
     };
     entries.retain(|e| !skipped.contains(&e.name));
-    let (added, updated) = apply_skills(dir, &entries)?;
+    let (added, updated) = apply_skills_precomputed(dir, &entries, &mut cache)?;
     Ok((added, updated, skipped))
 }
 
@@ -609,9 +653,10 @@ pub fn sync_conflicts(
     current: &ProjectSkills,
 ) -> Vec<String> {
     let (write, remove) = sync_plan(vault, picked, current);
+    let mut cache = std::collections::HashMap::new();
     [
-        conflicts(dir, vault, &write),
-        conflicts(dir, vault, &remove),
+        conflicts_with_cache(dir, vault, &write, &mut cache),
+        conflicts_with_cache(dir, vault, &remove, &mut cache),
     ]
     .concat()
 }
@@ -628,14 +673,20 @@ pub fn sync_project_skills(
     overwrite: bool,
 ) -> Result<(usize, usize, usize, Vec<String>)> {
     let (mut write, mut remove) = sync_plan(vault, picked, current);
+    let mut cache = std::collections::HashMap::new();
     let kept = if overwrite {
         Vec::new()
     } else {
-        sync_conflicts(dir, vault, picked, current)
+        [
+            conflicts_with_cache(dir, vault, &write, &mut cache),
+            conflicts_with_cache(dir, vault, &remove, &mut cache),
+        ]
+        .concat()
     };
     write.retain(|n| !kept.contains(n));
     remove.retain(|n| !kept.contains(n));
-    let (added, updated) = apply_skills(dir, &pick_entries(vault, &write)?)?;
+    let (added, updated) =
+        apply_skills_precomputed(dir, &pick_entries(vault, &write)?, &mut cache)?;
     let removed = remove_skills(dir, &remove)?;
     Ok((added, updated, removed, kept))
 }

@@ -243,7 +243,9 @@ pub fn write_rosters(projects: &[Project]) {
 /// stdout of `git <args>` run in `project`; None when git is missing or fails.
 pub fn git(project: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(project);
+    cmd.args(args)
+        .current_dir(project)
+        .stdin(std::process::Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // no console flash
     let out = cmd.output().ok().filter(|o| o.status.success())?;

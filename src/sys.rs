@@ -120,6 +120,84 @@ impl ProcTable {
 }
 
 #[cfg(windows)]
+struct RawProcTable {
+    children: HashMap<u32, Vec<u32>>,
+    name_ranges: HashMap<u32, (usize, usize)>,
+    name_pool: Vec<u16>,
+}
+
+#[cfg(windows)]
+fn snapshot_raw_table() -> RawProcTable {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FALSE, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    let mut table = RawProcTable {
+        children: HashMap::with_capacity(256),
+        name_ranges: HashMap::with_capacity(256),
+        name_pool: Vec::with_capacity(4096),
+    };
+    // SAFETY: process snapshot of our own machine; the handle is closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return table;
+    }
+    // SAFETY: dwSize is initialized; the API fills the remaining fields.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: `entry` stays a valid buffer for the whole walk.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) };
+    while more != FALSE {
+        table
+            .children
+            .entry(entry.th32ParentProcessID)
+            .or_default()
+            .push(entry.th32ProcessID);
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let start = table.name_pool.len();
+        table.name_pool.extend_from_slice(&entry.szExeFile[..len]);
+        table
+            .name_ranges
+            .insert(entry.th32ProcessID, (start, table.name_pool.len()));
+        // SAFETY: same valid buffer as above.
+        more = unsafe { Process32NextW(snapshot, &mut entry) };
+    }
+    unsafe { CloseHandle(snapshot) };
+    table
+}
+
+#[cfg(windows)]
+fn foreground_proc_raw(root: u32, table: &RawProcTable) -> Option<(u32, String)> {
+    let mut seen = HashSet::from([root]);
+    let mut queue = VecDeque::from([root]);
+    while let Some(pid) = queue.pop_front() {
+        if pid != root {
+            if let Some(&(start, end)) = table.name_ranges.get(&pid) {
+                let name = String::from_utf16_lossy(&table.name_pool[start..end]);
+                if let Some(stem) = process_stem(&name) {
+                    if !is_shell_program(&stem) {
+                        return Some((pid, stem));
+                    }
+                }
+            }
+        }
+        for &kid in table.children.get(&pid).into_iter().flatten() {
+            if seen.insert(kid) {
+                queue.push_back(kid);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
 fn snapshot_table() -> ProcTable {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FALSE, INVALID_HANDLE_VALUE},
@@ -968,7 +1046,46 @@ pub fn measure_with_cache(
     roots: &[(usize, u32)],
     label_cache: &mut HashMap<u32, (String, String)>,
 ) -> Measurement {
-    #[cfg(any(windows, unix))]
+    #[cfg(windows)]
+    let (procs, labels) = if roots.is_empty() {
+        label_cache.clear();
+        (Vec::new(), Vec::new())
+    } else {
+        let table = snapshot_raw_table();
+        let procs = roots
+            .iter()
+            .filter_map(|&(pi, pid)| {
+                tree_usage_with_map(pid, &table.children).map(|(cpu, mem)| (pi, pid, cpu, mem))
+            })
+            .collect();
+        let mut active_fgs = Vec::with_capacity(roots.len());
+        let labels = roots
+            .iter()
+            .map(|&(pi, pid)| {
+                let label = foreground_proc_raw(pid, &table).map(|(fg, stem)| {
+                    if is_interpreter(&stem) {
+                        active_fgs.push(fg);
+                        if let Some((cached_stem, cached_label)) = label_cache.get(&fg) {
+                            if *cached_stem == stem {
+                                return cached_label.clone();
+                            }
+                        }
+                        let resolved = command_line(fg)
+                            .and_then(|cmd| script_label(&stem, &cmd))
+                            .unwrap_or_else(|| stem.clone());
+                        label_cache.insert(fg, (stem, resolved.clone()));
+                        resolved
+                    } else {
+                        stem
+                    }
+                });
+                (pi, pid, label)
+            })
+            .collect();
+        label_cache.retain(|k, _| active_fgs.contains(k));
+        (procs, labels)
+    };
+    #[cfg(unix)]
     let (procs, labels) = if roots.is_empty() {
         label_cache.clear();
         (Vec::new(), Vec::new())
@@ -977,9 +1094,6 @@ pub fn measure_with_cache(
         let procs = roots
             .iter()
             .filter_map(|&(pi, pid)| {
-                #[cfg(windows)]
-                let usage = tree_usage_with_map(pid, &table.children);
-                #[cfg(unix)]
                 let usage = Some(tree_usage_with_table(pid, &table));
                 usage.map(|(cpu, mem)| (pi, pid, cpu, mem))
             })

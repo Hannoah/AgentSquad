@@ -14,6 +14,8 @@ pub struct ImeGuard {
     console_hwnd: isize,
     #[cfg(windows)]
     host_pids: Vec<u32>,
+    #[cfg(windows)]
+    last_retry: Option<std::time::Instant>,
     #[cfg(unix)]
     kitty_supported: bool,
     #[cfg(unix)]
@@ -29,6 +31,7 @@ impl ImeGuard {
                 saved: None,
                 console_hwnd: windows_impl::console_hwnd(),
                 host_pids: windows_impl::ancestor_pids(),
+                last_retry: None,
             }
         }
         #[cfg(unix)]
@@ -52,6 +55,14 @@ impl ImeGuard {
         if want_ascii == self.ascii_active && !force {
             return;
         }
+        #[cfg(windows)]
+        if !force
+            && self
+                .last_retry
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(100))
+        {
+            return;
+        }
         // Only a switch that reached the IME counts as done: while another
         // window has the foreground nothing is touched, and the next pass
         // retries until our terminal is focused again.
@@ -66,6 +77,15 @@ impl ImeGuard {
         let applied = true;
         if applied {
             self.ascii_active = want_ascii;
+            #[cfg(windows)]
+            {
+                self.last_retry = None;
+            }
+        } else {
+            #[cfg(windows)]
+            {
+                self.last_retry = Some(std::time::Instant::now());
+            }
         }
     }
 }
