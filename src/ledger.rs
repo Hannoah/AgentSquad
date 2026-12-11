@@ -726,8 +726,9 @@ pub fn sitrep_label(name: &str, offset_secs: i64) -> String {
 }
 
 /// Record that `from` finished a task, in `REPORTS.md` of the commander's
-/// project. Squad is the only writer, so appends never collide, and nothing
-/// is typed into any terminal. Does nothing without a ledger.
+/// project. Squad is the only writer and `append_report` serializes its
+/// threads, so appends never collide; nothing is typed into any terminal.
+/// Does nothing without a ledger.
 pub fn report(commander_dir: &Path, from_dir: &Path, from: &str, to: &str) {
     let sitrep = newest_sitrep(from_dir).map_or("none filed".to_string(), |n| format!("log/{n}"));
     append_report(
@@ -747,6 +748,10 @@ fn append_report(commander_dir: &Path, text: &str) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let file = dir.join("REPORTS.md");
+    // `report` runs on its own thread: without this, two finishing agents can
+    // both see no file and write the header twice.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let head = if file.exists() {
         ""
     } else {

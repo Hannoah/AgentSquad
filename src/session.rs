@@ -23,7 +23,7 @@ use std::{
     io::{Read, Write},
     num::NonZero,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc, Arc, Condvar, Mutex,
     },
     thread,
@@ -33,6 +33,10 @@ use std::{
 /// Scrollback lines kept per session unless the config says otherwise.
 pub const DEFAULT_SCROLLBACK: usize = 2000;
 static SCROLLBACK: AtomicUsize = AtomicUsize::new(DEFAULT_SCROLLBACK);
+/// Each session's `gen` starts in its own 2^32 block, so the shared
+/// `RenderCache` never mistakes a restarted or shifted session for the old one.
+// ponytail: collides only after 2^32 repaints of one session.
+static GEN_SEED: AtomicU64 = AtomicU64::new(0);
 /// Set the per-session scrollback for sessions spawned from now on.
 pub fn set_scrollback_limit(lines: usize) {
     SCROLLBACK.store(lines.clamp(100, 50_000), Ordering::Relaxed);
@@ -677,7 +681,7 @@ pub struct Session {
     pub child: Box<dyn Child + Send + Sync>,
     pty_buf: Arc<PtyBuf>,
     drain_buf: Vec<u8>,
-    input_tx: mpsc::SyncSender<Vec<u8>>,
+    input_tx: mpsc::Sender<Vec<u8>>,
     pub parser: vt100::Parser,
     pub status: SessionStatus,
     pub scroll: usize,
@@ -860,7 +864,9 @@ impl Session {
                 }
             }
         });
-        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(64);
+        // Unbounded: a child that stops reading stdin must not lose keystrokes
+        // or block the UI. ponytail: queue grows only as fast as the user types/pastes.
+        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         thread::spawn(move || {
             let mut writer = writer;
             for bytes in input_rx {
@@ -904,7 +910,7 @@ impl Session {
             prompt_hint: None,
             cached_working_text: false,
             fg_name: None,
-            gen: 0,
+            gen: GEN_SEED.fetch_add(1 << 32, Ordering::Relaxed),
             flags_stale: false,
             last_flags: Instant::now(),
             tree_killed: false,
@@ -1097,12 +1103,11 @@ impl Session {
         const WAIT_EVERY: Duration = Duration::from_millis(200);
         let mut changed = false;
         let mut received_output = false;
+        let mut eof = false;
         if self.drain_buf.is_empty() {
             let mut g = self.pty_buf.inner.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::swap(&mut self.drain_buf, &mut g.buf);
-            if g.eof {
-                self.pty_eof = true;
-            }
+            eof = g.eof;
             drop(g);
             self.pty_buf.space.notify_one();
         }
@@ -1123,6 +1128,9 @@ impl Session {
             }
         }
         if consumed == self.drain_buf.len() {
+            // EOF counts only once its last bytes are parsed; if the budget
+            // ran out, a later swap sees `g.eof` again.
+            self.pty_eof |= eof;
             self.drain_buf.clear();
             if self.drain_buf.capacity() > 128 * 1024 {
                 self.drain_buf.shrink_to(32 * 1024);
@@ -1313,8 +1321,8 @@ impl Session {
     }
     pub fn input(&mut self, bytes: &[u8]) -> Result<()> {
         self.input_tx
-            .try_send(bytes.to_vec())
-            .map_err(|_| anyhow::anyhow!("session stdin busy or closed"))?;
+            .send(bytes.to_vec())
+            .map_err(|_| anyhow::anyhow!("session stdin closed"))?;
         self.record_input_for_history(bytes);
         self.last_input = Some(Instant::now());
         self.had_activity = true;
