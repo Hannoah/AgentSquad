@@ -585,6 +585,7 @@ impl App {
     }
 
     fn delete_vault_entry(&mut self, modal: &mut VaultModal, target_name: &str) {
+        self.reload_vaults();
         match &mut modal.kind {
             VaultKindState::Env { .. } => {
                 let mut next_vault = self.env_vault.clone();

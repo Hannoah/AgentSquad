@@ -249,3 +249,16 @@ fn llm_model_test_pings_the_endpoint_and_reads_the_reply() {
     assert!(req.contains("Authorization: Bearer sek"), "{req}");
     assert_eq!(got, Err("HTTP 401: bad key".into()));
 }
+
+#[test]
+fn dollar_values_are_single_quoted_so_expanders_keep_them() {
+    // dotenv-expand (Next.js, Vite) would read "pa$word" as "pa".
+    assert_eq!(format_dotenv_line("PASS", "pa$word"), "PASS='pa$word'");
+    assert_eq!(
+        parse_dotenv_line("PASS='pa$word'"),
+        Some(("PASS".into(), "pa$word".into()))
+    );
+    // A single quote cannot sit inside single quotes: double quotes as before.
+    assert_eq!(format_dotenv_line("P", "it's $x"), r#"P="it's $x""#);
+    assert_eq!(format_dotenv_line("P", "a b"), r#"P="a b""#);
+}

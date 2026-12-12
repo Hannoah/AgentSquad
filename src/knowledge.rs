@@ -268,7 +268,9 @@ pub fn install_global_at(targets: &[PathBuf], dir: &Path) -> Vec<PathBuf> {
     targets
         .iter()
         .filter(|f| {
-            let old = fs::read_to_string(f).unwrap_or_default();
+            let Some(old) = crate::config::read_or_empty(f) else {
+                return false;
+            };
             let new = upsert_block(&old, &block);
             new != old && crate::config::atomic_write_bytes(f, new.as_bytes(), false).is_ok()
         })

@@ -1139,6 +1139,17 @@ pub fn home_dir_string() -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// Text of `p` for a read-modify-write: `""` when it does not exist, `None`
+/// when it exists but cannot be read (UTF-16, CP949, no permission), so the
+/// caller leaves it alone instead of overwriting it with only its own part.
+pub fn read_or_empty(p: &Path) -> Option<String> {
+    match fs::read_to_string(p) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
 /// Write `bytes` to `p` atomically via a per-process temp file + `sync_all` + rename.
 /// Sets `0o600` on Unix when `private` is true.
 pub fn atomic_write_bytes(p: &Path, bytes: &[u8], private: bool) -> Result<()> {

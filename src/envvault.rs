@@ -182,6 +182,11 @@ pub fn format_dotenv_line(key: &str, value: &str) -> String {
     if !needs_quote {
         return format!("{key}={value}");
     }
+    // dotenv-expand (Next.js, Vite) and docker compose expand `$VAR` inside
+    // double quotes; single quotes keep the value literal.
+    if value.contains('$') && !value.contains(['\'', '\n', '\r']) {
+        return format!("{key}='{value}'");
+    }
     let mut escaped = String::with_capacity(value.len() + 2);
     escaped.push('"');
     for ch in value.chars() {

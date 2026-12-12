@@ -1118,6 +1118,14 @@ fn lessons_block_goes_into_global_instructions_once() {
         "CRLF kept"
     );
     assert!(fs::read_to_string(&agy).unwrap().starts_with(BLOCK_START));
+    // A file that is not UTF-8 (PowerShell 5.1 `>` writes UTF-16) is left
+    // alone, never replaced by the block alone.
+    let utf16 = root.join("utf16").join("AGENTS.md");
+    fs::create_dir_all(utf16.parent().unwrap()).unwrap();
+    let raw = [0xFF, 0xFE, b'B', 0, b'e', 0, b'\n', 0];
+    fs::write(&utf16, raw).unwrap();
+    assert!(install_global_at(std::slice::from_ref(&utf16), &memory).is_empty());
+    assert_eq!(fs::read(&utf16).unwrap(), raw);
     // Already current: nothing is rewritten, and the block never doubles.
     assert!(install_global_at(&targets, &memory).is_empty());
     let moved = install_global_at(&targets, &root.join("elsewhere"));

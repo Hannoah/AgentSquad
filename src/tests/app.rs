@@ -1014,6 +1014,26 @@ fn env_vault_registers_shares_and_applies_to_project_dotenv() {
         "LOCAL_ONLY=1\n"
     );
 
+    // A key written by `squad env set` while the modal is open survives a
+    // save from that modal (it is not overwritten by the modal's old copy).
+    app.selected = 0;
+    app.on_key(key(KeyCode::Char('E')), 27, 70);
+    let mut outside = crate::envvault::load_env_from(&env_file).unwrap();
+    crate::envvault::upsert_env(&mut outside, "FROM_CLI", "cli-value").unwrap();
+    crate::envvault::save_env_to(&outside, &env_file).unwrap();
+    app.on_key(key(KeyCode::Char('a')), 27, 70);
+    for ch in "FROM_MODAL".chars() {
+        app.on_key(key(KeyCode::Char(ch)), 27, 70);
+    }
+    app.on_key(key(KeyCode::Tab), 27, 70);
+    app.on_key(key(KeyCode::Char('m')), 27, 70);
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    let saved = crate::envvault::load_env_from(&env_file).unwrap();
+    for k in ["SHARED_API_KEY", "FROM_CLI", "FROM_MODAL"] {
+        assert!(saved.vars.iter().any(|v| v.key == k), "{k} kept: {saved:?}");
+    }
+    app.on_key(key(KeyCode::Esc), 27, 70);
+
     drop(app);
     env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);

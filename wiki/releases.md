@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.75 | 리뷰 지적 3건 수정: UTF-8 아닌 AGENTS.md·settings.local.json·git exclude를 읽기 실패 시 덮어쓰지 않음, Management vault 저장·삭제 직전 디스크 재로드로 CLI·다른 창 변경 보존, `.env`의 `$` 포함 값을 작은따옴표로 기록(dotenv-expand 확장 방지) | 태그 `v0.15.75` 참고 |
 | v0.15.74 | 입력 유실(비동기 stdin 큐 무제한화), 렌더 캐시 gen 충돌, REPORTS.md 동시쓰기 경합, PTY EOF 조기 판정 수정 | 태그 `v0.15.74` 참고 |
 | v0.15.73 | 단일 RenderCache·PTY 더블버퍼/비동기 입력, ProcList 워커 비동기화, History 끝부분 Seek·capture_new_output 역순 상한, skills/SHA-256 스트리밍 비교, Windows 프로세스 이름 지연 디코딩 및 사이드바 가상화 | 태그 `v0.15.73` 참고 |
 | v0.15.72 | TUI 렌더링·검색 할당 최적화, PTY 글로벌 드레인 버짓·비동기 브랜치 폴링·인터프리터 커맨드라인 캐싱 및 히스토리/usage 성능 개선 | 태그 `v0.15.72` 참고 |

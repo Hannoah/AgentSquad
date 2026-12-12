@@ -9,7 +9,33 @@ impl App {
             .unwrap_or(indices.len());
     }
 
+    /// Re-read every vault right before a save, so a change written meanwhile
+    /// by another squad window or the CLI (`squad env set`) is kept instead of
+    /// being overwritten by the copy taken when the modal opened. A file that
+    /// fails to load keeps the copy in memory.
+    pub(super) fn reload_vaults(&mut self) {
+        if let Ok(fresh) = envvault::load_env() {
+            self.env_vault = fresh;
+        }
+        if let Ok(fresh) = skills::load_skills() {
+            self.skills_vault = fresh;
+        }
+        if let Ok(fresh) = tools::load_tools() {
+            self.tools_vault = fresh;
+        }
+        if let Ok(fresh) = refs::load_refs() {
+            self.refs_vault = fresh;
+        }
+        if let Ok(fresh) = models::load_models() {
+            self.models_vault = fresh;
+        }
+        if let Ok(fresh) = servers_path().and_then(|p| envvault::load_env_from(&p)) {
+            self.servers_vault = fresh;
+        }
+    }
+
     pub(super) fn save_env_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Env {
             editor: Some(ed), ..
         } = &mut modal.kind
@@ -106,6 +132,7 @@ impl App {
     }
 
     pub(super) fn save_skill_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Skill {
             editor: Some(ed), ..
         } = &mut modal.kind
@@ -191,6 +218,7 @@ impl App {
     }
 
     pub(super) fn save_tool_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Tool {
             editor: Some(ed), ..
         } = &mut modal.kind
@@ -270,6 +298,7 @@ impl App {
     }
 
     pub(super) fn save_ref_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Ref {
             project_state,
             editor: Some(ed),
@@ -358,6 +387,7 @@ impl App {
     }
 
     pub(super) fn save_model_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Model {
             editor: Some(ed), ..
         } = &mut modal.kind
@@ -412,6 +442,7 @@ impl App {
     }
 
     pub(super) fn save_server_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
         let VaultKindState::Server { editor: Some(ed) } = &mut modal.kind else {
             return;
         };

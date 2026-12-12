@@ -166,7 +166,9 @@ pub(crate) fn exclude_entry_from_git(project: &Path, entry: &str) -> std::io::Re
     if let Some(info) = file.parent() {
         fs::create_dir_all(info)?;
     }
-    let mut text = fs::read_to_string(&file).unwrap_or_default();
+    let Some(mut text) = crate::config::read_or_empty(&file) else {
+        return Ok(());
+    };
     let bare = entry.trim_end_matches('/');
     if text.lines().any(|l| l.trim().trim_end_matches('/') == bare) {
         return Ok(());
@@ -557,7 +559,7 @@ pub const START_NOTE: &str = "This project keeps an operations log in .squad/ (k
 pub fn install_claude_settings(project: &Path) -> Option<PathBuf> {
     use crate::json::JsonValue;
     let file = project.join(".claude").join("settings.local.json");
-    let old = fs::read_to_string(&file).unwrap_or_default();
+    let old = crate::config::read_or_empty(&file)?;
     let mut root = if old.trim().is_empty() {
         JsonValue::empty_object()
     } else {
