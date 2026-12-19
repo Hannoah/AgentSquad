@@ -103,7 +103,7 @@ pub fn mask_value(val: &str) -> String {
 
 /// Parse a single `.env` assignment line into `(key, value)`.
 pub fn parse_dotenv_line(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim();
+    let trimmed = line.trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
@@ -115,10 +115,10 @@ pub fn parse_dotenv_line(line: &str) -> Option<(String, String)> {
     let (raw_key, raw_val) = body.split_once('=')?;
     let key = validate_env_key(raw_key).ok()?;
     let val_trim = raw_val.trim();
-    let value = if val_trim.len() >= 2 && val_trim.starts_with('"') && val_trim.ends_with('"') {
-        unescape_double_quoted(&val_trim[1..val_trim.len() - 1])
-    } else if val_trim.len() >= 2 && val_trim.starts_with('\'') && val_trim.ends_with('\'') {
-        val_trim[1..val_trim.len() - 1].to_string()
+    let value = if let Some(inner) = parse_quoted_value(val_trim, '"') {
+        unescape_double_quoted(inner)
+    } else if let Some(inner) = parse_quoted_value(val_trim, '\'') {
+        inner.to_string()
     } else {
         // Strip inline `# comment` only when unquoted and preceded by whitespace.
         let mut cut = val_trim.len();
@@ -133,6 +133,29 @@ pub fn parse_dotenv_line(line: &str) -> Option<(String, String)> {
         val_trim[..cut].trim_end().to_string()
     };
     Some((key, value))
+}
+
+fn parse_quoted_value(val: &str, quote: char) -> Option<&str> {
+    let rest = val.strip_prefix(quote)?;
+    let mut escaped = false;
+    for (idx, ch) in rest.char_indices() {
+        if quote == '"' && escaped {
+            escaped = false;
+            continue;
+        }
+        if quote == '"' && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == quote {
+            let after = rest[idx + ch.len_utf8()..].trim_start();
+            if after.is_empty() || after.starts_with('#') {
+                return Some(&rest[..idx]);
+            }
+            return None;
+        }
+    }
+    None
 }
 
 fn unescape_double_quoted(s: &str) -> String {

@@ -310,3 +310,48 @@ fn claude_transcript_delta_tracks_offset_without_duplicates() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn two_claude_transcripts_in_same_folder_keep_separate_cursors() {
+    let dir = scratch_dir("hist-multi-cursor");
+    let ledger_dir = dir.join(crate::ledger::DIR);
+    fs::create_dir_all(&ledger_dir).unwrap();
+    let t1 = dir.join("s1.jsonl");
+    let t2 = dir.join("s2.jsonl");
+    let line = |role: &str, text: &str| {
+        format!(
+            "{{\"type\":\"{role}\",\"timestamp\":\"2026-11-24T10:00:01Z\",\"message\":{{\"role\":\"{role}\",\"content\":\"{text}\"}}}}\n"
+        )
+    };
+    fs::write(
+        &t1,
+        format!("{}{}", line("user", "task1"), line("assistant", "done1")),
+    )
+    .unwrap();
+    fs::write(
+        &t2,
+        format!("{}{}", line("user", "task2"), line("assistant", "done2")),
+    )
+    .unwrap();
+    let started = SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_514_400);
+    let md1 = crate::history::gather_claude_transcript(&dir, &t1, started).unwrap();
+    assert!(md1.contains("task1"), "{md1}");
+    let _ = crate::history::gather_claude_transcript(&dir, &t2, started).unwrap();
+    // Adding a second turn to t1 must NOT re-emit task1 even after t2 ran.
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new().append(true).open(&t1).unwrap();
+    write!(
+        f,
+        "{}{}",
+        line("user", "task1b"),
+        line("assistant", "done1b")
+    )
+    .unwrap();
+    drop(f);
+    let md1b = crate::history::gather_claude_transcript(&dir, &t1, started).unwrap();
+    assert!(
+        !md1b.contains("task1\n") && md1b.contains("task1b"),
+        "{md1b}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

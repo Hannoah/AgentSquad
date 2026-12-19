@@ -848,11 +848,19 @@ pub fn kill_refusal(pid: u32) -> Option<&'static str> {
     if pid <= 4 {
         return Some("system process");
     }
-    // The tree walk includes the root, so squad's own pid counts too.
     let table = snapshot_table();
-    descendant_pids_from_map(pid, &table.children)
-        .contains(&std::process::id())
-        .then_some("squad runs inside it")
+    kill_refusal_in_table(pid, std::process::id(), &table)
+}
+#[cfg(any(windows, unix))]
+pub(crate) fn kill_refusal_in_table(pid: u32, me: u32, table: &ProcTable) -> Option<&'static str> {
+    if pid <= 4 {
+        return Some("system process");
+    }
+    // The tree walk includes the root, so squad's own pid counts too.
+    let hits_me = descendant_pids_from_map(pid, &table.children).contains(&me);
+    #[cfg(unix)]
+    let hits_me = hits_me || group_members(pid, table).contains(&me);
+    hits_me.then_some("squad runs inside it")
 }
 #[cfg(not(any(windows, unix)))]
 pub fn kill_refusal(_pid: u32) -> Option<&'static str> {
@@ -1014,8 +1022,7 @@ pub fn system_snapshot() -> Option<(CpuTimes, MemInfo)> {
         }
         let [user, system, idle, nice] = [0, 1, 2, 3].map(|i| cpu.cpu_ticks[i] as u64);
         let page = libc::vm_page_size as u64;
-        let avail =
-            (vm.free_count as u64 + vm.inactive_count as u64 + vm.speculative_count as u64) * page;
+        let avail = (vm.free_count as u64 + vm.inactive_count as u64) * page;
         // Kernel time includes idle, as on Windows.
         Some(((idle, system + idle, user + nice), (total, avail)))
     }
@@ -1244,13 +1251,15 @@ pub fn set_clipboard(text: &str) -> Result<(), String> {
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run pbcopy: {e}"))?;
-    child
-        .stdin
-        .take()
-        .ok_or("pbcopy has no stdin")?
-        .write_all(text.as_bytes())
-        .map_err(|e| e.to_string())?;
-    child.wait().map_err(|e| e.to_string())?;
+    let write_res = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(text.as_bytes()).map_err(|e| e.to_string()),
+        None => Err("pbcopy has no stdin".into()),
+    };
+    let status = child.wait().map_err(|e| e.to_string())?;
+    write_res?;
+    if !status.success() {
+        return Err(format!("pbcopy exited with {status}"));
+    }
     Ok(())
 }
 #[cfg(not(any(windows, target_os = "macos")))]

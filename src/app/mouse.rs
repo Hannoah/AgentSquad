@@ -5,6 +5,14 @@ use super::*;
 impl App {
     pub(crate) fn on_paste(&mut self, data: String) {
         self.dirty = true;
+        if let Some(qr) = self.quick_reply.as_mut() {
+            if qr.typing {
+                for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                    qr.input.insert(ch);
+                }
+            }
+            return;
+        }
         if self.mode == Mode::Focus {
             if let Some(&pi) = self.order.get(self.selected) {
                 if let Some(Some(s)) = self.sessions.get_mut(pi) {
@@ -17,10 +25,6 @@ impl App {
                 } else if let Some(typed) = self.starting.get_mut(&self.cfg.projects[pi].name) {
                     typed.extend(paste_bytes(&data, false));
                 }
-            }
-        } else if let Some(qr) = self.quick_reply.as_mut().filter(|q| q.typing) {
-            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
-                qr.input.insert(ch);
             }
         } else if self.mode == Mode::Send {
             for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {

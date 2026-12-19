@@ -560,6 +560,9 @@ fn crashed_services_restart_up_to_five_times_then_stop() {
         "{}",
         app.message.0
     );
+    // A second pump while still starting must NOT wipe the crash streak.
+    app.pump();
+    assert_eq!(app.auto_restarts.get("flaky").map(|(t, _)| *t), Some(1));
     drop(app);
 
     // A capped streak stays dead and says so once.
@@ -2350,4 +2353,142 @@ fn mouse_click_syncs_search_and_narrow_status_preserves_chip() {
     narrow_term.draw(|f| app.draw(f)).unwrap();
     let out = narrow_term.backend().to_string();
     assert!(out.contains("MANAGER"), "{out}");
+}
+
+#[test]
+fn remove_slot_and_remap_updates_overlays_and_clears_reports_to() {
+    let dir = scratch_dir("remap-slot");
+    let mk = |name: &str, under: Option<&str>| Project {
+        name: name.into(),
+        path: dir.clone(),
+        command: vec!["sh".into()],
+        kind: Kind::Agent,
+        autostart: false,
+        ledger: false,
+        reports_to: under.map(String::from),
+        pinned: false,
+        restart_on_crash: false,
+        worktree: false,
+    };
+    let mut app = App::new(
+        Config {
+            projects: vec![mk("wt", None), mk("temp", Some("wt")), mk("prod", None)],
+            ..Default::default()
+        },
+        None,
+    );
+    app.confirm_remove = Some(1);
+    app.quick_reply = Some(crate::app::QuickReply {
+        pi: 2,
+        tail: Vec::new(),
+        typing: false,
+        input: LineInput::new(),
+    });
+    app.gsearch = Some(GSearch {
+        query: LineInput::new(),
+        hits: vec![GHit { pi: 0, count: 1 }, GHit { pi: 2, count: 3 }],
+        sel: 1,
+        top: 0,
+        vis_rows: std::cell::Cell::new(10),
+    });
+    app.remove_slot_and_remap(0);
+    assert_eq!(app.cfg.projects.len(), 2);
+    assert_eq!(app.confirm_remove, Some(0));
+    assert_eq!(app.quick_reply.as_ref().map(|q| q.pi), Some(1));
+    assert_eq!(app.cfg.projects[0].reports_to, None);
+    let gs = app.gsearch.as_ref().unwrap();
+    assert_eq!(gs.hits, vec![GHit { pi: 1, count: 3 }]);
+    assert_eq!(gs.sel, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn on_paste_routes_to_quick_reply_even_when_mode_is_focus() {
+    let dir = scratch_dir("qr-paste");
+    let mut app = App::new(
+        Config {
+            projects: vec![proj("app", dir.to_str().unwrap(), &["sh"])],
+            ..Default::default()
+        },
+        None,
+    );
+    app.mode = Mode::Focus;
+    app.quick_reply = Some(crate::app::QuickReply {
+        pi: 0,
+        tail: Vec::new(),
+        typing: true,
+        input: LineInput::new(),
+    });
+    app.on_paste("hello\nworld".into());
+    assert_eq!(
+        app.quick_reply.as_ref().unwrap().input.as_str(),
+        "helloworld"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn editing_unpicked_same_provider_model_keeps_active_model() {
+    let cfg_file = scratch_dir("model-edit").join("config.toml");
+    let _guard = env_lock();
+    let prev = env::var_os("AGENTSQUAD_CONFIG");
+    env::set_var("AGENTSQUAD_CONFIG", &cfg_file);
+    let dir = scratch_dir("model-proj");
+    let mut app = App::new(
+        Config {
+            projects: vec![proj("app", dir.to_str().unwrap(), &["sh"])],
+            ..Default::default()
+        },
+        None,
+    );
+    app.models_vault.models = vec![
+        crate::models::ModelEntry {
+            name: "opus".into(),
+            provider: crate::models::Provider::Anthropic,
+            model: "claude-opus".into(),
+            endpoint: "https://api.anthropic.com".into(),
+            token: "t1".into(),
+        },
+        crate::models::ModelEntry {
+            name: "sonnet".into(),
+            provider: crate::models::Provider::Anthropic,
+            model: "claude-sonnet".into(),
+            endpoint: "https://api.anthropic.com".into(),
+            token: "t2".into(),
+        },
+    ];
+    crate::models::save_models(&app.models_vault).unwrap();
+    let mut ed = crate::app::vault::ModelEditor::blank();
+    ed.editing_name = Some("sonnet".into());
+    ed.provider = crate::models::Provider::Anthropic;
+    ed.name.set("sonnet");
+    ed.model.set("claude-sonnet-2");
+    ed.endpoint.set("https://api.anthropic.com");
+    ed.token.set("t2-new");
+    let mut modal = VaultModal {
+        target: VaultTarget::Project(0),
+        sel: 1,
+        top: std::cell::Cell::new(0),
+        filter: LineInput::new(),
+        filtering: false,
+        picked: ["opus".to_string()].into_iter().collect(),
+        initial_picked: ["opus".to_string()].into_iter().collect(),
+        confirm_delete: None,
+        kind: VaultKindState::Model {
+            project_dotenv: std::collections::BTreeMap::new(),
+            reveal: false,
+            editor: Some(ed),
+        },
+    };
+    app.save_model_editor(&mut modal);
+    assert!(modal.picked.contains("opus"), "{:?}", modal.picked);
+    assert!(!modal.picked.contains("sonnet"), "{:?}", modal.picked);
+    match prev {
+        Some(v) => env::set_var("AGENTSQUAD_CONFIG", v),
+        None => env::remove_var("AGENTSQUAD_CONFIG"),
+    }
+    let _ = fs::remove_dir_all(&dir);
+    if let Some(p) = cfg_file.parent() {
+        let _ = fs::remove_dir_all(p);
+    }
 }

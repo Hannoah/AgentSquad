@@ -110,3 +110,45 @@ fn download_failures_say_why() {
     assert!(download_failure("", Some(35)).contains("exit 35"));
     assert!(download_failure("", None).contains("interrupted"));
 }
+
+#[test]
+fn swap_binary_picks_free_old_suffix_on_second_update() {
+    let dir = scratch_dir("swap-binary-second");
+    let current = dir.join("squad");
+    let v2 = dir.join("squad-v2");
+    let v3 = dir.join("squad-v3");
+    fs::write(&current, "v1").unwrap();
+    fs::write(&v2, "v2").unwrap();
+    fs::write(&v3, "v3").unwrap();
+    swap_binary(&v2, &current).unwrap();
+    assert_eq!(fs::read_to_string(&current).unwrap(), "v2");
+    swap_binary(&v3, &current).unwrap();
+    assert_eq!(fs::read_to_string(&current).unwrap(), "v3");
+    let pid = std::process::id();
+    assert!(dir.join(format!("squad.old-{pid}")).exists());
+    assert!(dir.join(format!("squad.old-{pid}-1")).exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parse_update_args_rejects_unknown_flags() {
+    assert!(!crate::cli::parse_update_args(&[]).unwrap());
+    assert!(crate::cli::parse_update_args(&["--check".into()]).unwrap());
+    assert!(crate::cli::parse_update_args(&["--help".into()]).is_err());
+    assert!(crate::cli::parse_update_args(&["-h".into()]).is_err());
+    assert!(crate::cli::parse_update_args(&["--check-only".into()]).is_err());
+}
+
+#[test]
+fn test_model_rejects_non_http_or_flag_endpoints() {
+    let mk = |ep: &str| crate::models::ModelEntry {
+        name: "m".into(),
+        provider: crate::models::Provider::Openai,
+        model: "gpt-4".into(),
+        endpoint: ep.into(),
+        token: "tok".into(),
+    };
+    assert!(crate::models::test_model(&mk("-o/tmp/out")).is_err());
+    assert!(crate::models::test_model(&mk("file:///etc/passwd")).is_err());
+    assert!(crate::models::test_model(&mk("https://example.com bad")).is_err());
+}

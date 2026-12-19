@@ -272,6 +272,14 @@ pub fn persist_add(p: &Project) -> Result<()> {
 pub fn persist_remove(name: &str) -> Result<()> {
     let mut disk = load()?;
     disk.projects.retain(|q| !q.name.eq_ignore_ascii_case(name));
+    for q in &mut disk.projects {
+        if q.reports_to
+            .as_deref()
+            .is_some_and(|r| r.eq_ignore_ascii_case(name))
+        {
+            q.reports_to = None;
+        }
+    }
     save(&disk)
 }
 /// Change (or with `None`, clear) whom `name` reports to on disk, re-reading
@@ -803,10 +811,13 @@ pub fn apply_relocate(projects: &mut [Project], i: usize, path: PathBuf, name: &
 /// program and keeps its name. Returns the project's name afterwards.
 pub fn relocate(projects: &mut [Project], i: usize, path: PathBuf) -> String {
     let target_name = if projects[i].kind == Kind::Agent {
-        let dir = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let dir = if let Some(r) = remote(&path) {
+            remote_name(r)
+        } else {
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
         if !dir.is_empty() {
             let others: Vec<Project> = projects
                 .iter()
@@ -1150,9 +1161,10 @@ pub fn read_or_empty(p: &Path) -> Option<String> {
     }
 }
 
-/// Write `bytes` to `p` atomically via a per-process temp file + `sync_all` + rename.
+/// Write `bytes` to `p` atomically via a unique temp file + `sync_all` + rename.
 /// Sets `0o600` on Unix when `private` is true.
 pub fn atomic_write_bytes(p: &Path, bytes: &[u8], private: bool) -> Result<()> {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
@@ -1160,18 +1172,22 @@ pub fn atomic_write_bytes(p: &Path, bytes: &[u8], private: bool) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
-    let tmp = p.with_file_name(format!(".{file_name}.tmp{}", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = p.with_file_name(format!(".{file_name}.tmp{}.{seq}", std::process::id()));
     let written = (|| -> io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         if private {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
         }
         #[cfg(not(unix))]
         let _ = private;
+        let mut f = opts.open(&tmp)?;
         io::Write::write_all(&mut f, bytes)?;
         f.sync_all()?;
+        drop(f);
         fs::rename(&tmp, p)
     })();
     if let Err(e) = written {

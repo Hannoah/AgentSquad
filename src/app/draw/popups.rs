@@ -493,13 +493,16 @@ impl App {
             .collect();
         f.render_widget(Paragraph::new(list), left_col);
         let right_block = Block::default().borders(Borders::LEFT);
-        f.render_widget(
-            Paragraph::new(h.text.as_str())
-                .wrap(ratatui::widgets::Wrap { trim: false })
-                .scroll((scroll, 0))
-                .block(right_block),
-            right_col,
-        );
+        let lines = h.wrapped_lines();
+        let start = usize::from(scroll).min(lines.len());
+        let end = start
+            .saturating_add(usize::from(right_col.height))
+            .min(lines.len());
+        let visible: Vec<Line> = lines[start..end]
+            .iter()
+            .map(|s| Line::from(s.as_str()))
+            .collect();
+        f.render_widget(Paragraph::new(visible).block(right_block), right_col);
         if line_count > usize::from(right_col.height) {
             scrollbar(
                 f,

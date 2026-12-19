@@ -136,9 +136,11 @@ jobs:
             latest=true
           fi
           echo "current latest: ${cur:-none}, $tag latest=$latest"
-          gh release view "$tag" >/dev/null 2>&1 \
-            || gh release create "$tag" --title "$tag" --generate-notes --latest=$latest
-          gh release upload "${{ github.ref_name }}" dist/* --clobber
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "$tag" --generate-notes --draft
+          fi
+          gh release upload "$tag" dist/* --clobber
+          gh release edit "$tag" --draft=false --latest=$latest
       # Signed build provenance for every release asset, so anyone can check
       # what CI built it: `gh attestation verify dist/<asset> --repo $GH_REPO`.
       - name: Attest release assets

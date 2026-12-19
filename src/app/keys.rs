@@ -874,11 +874,14 @@ impl App {
             }
             KeyCode::Char('a') => self.open_add(),
             KeyCode::Char(c) if c.is_ascii_digit() => {
-                if self.jump_at.elapsed() > Duration::from_millis(1500) {
+                if self
+                    .jump_at
+                    .is_none_or(|t| t.elapsed() > Duration::from_millis(1500))
+                {
                     self.jump_buf.clear();
                 }
                 self.jump_buf.push(c);
-                self.jump_at = Instant::now();
+                self.jump_at = Some(Instant::now());
                 let buf = self.jump_buf.clone();
                 match jump_number(self.order.len(), &buf) {
                     Some(i) => {

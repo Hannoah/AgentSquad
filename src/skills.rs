@@ -383,6 +383,8 @@ fn dir_matches_tree(root: &Path, expected: &BTreeMap<PathBuf, Vec<u8>>) -> bool 
                     return None;
                 }
                 *seen += 1;
+            } else {
+                return None;
             }
         }
         Some(())
@@ -397,7 +399,11 @@ pub fn read_project_skills(dir: &Path, vault: &SkillVault) -> ProjectSkills {
     if !dir.is_dir() {
         return state;
     }
-    let vault_names: BTreeSet<&str> = vault.skills.iter().map(|s| s.name.as_str()).collect();
+    let vault_names: BTreeSet<String> = vault
+        .skills
+        .iter()
+        .map(|s| s.name.to_ascii_lowercase())
+        .collect();
     let mut local_set: BTreeSet<String> = BTreeSet::new();
 
     for root in SKILL_ROOTS {
@@ -413,7 +419,7 @@ pub fn read_project_skills(dir: &Path, vault: &SkillVault) -> ProjectSkills {
             let Some(name) = item.file_name().into_string().ok() else {
                 continue;
             };
-            if !vault_names.contains(name.as_str()) {
+            if !vault_names.contains(&name.to_ascii_lowercase()) {
                 local_set.insert(name);
             }
         }

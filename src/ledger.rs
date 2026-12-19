@@ -148,17 +148,20 @@ pub(crate) fn exclude_from_git(project: &Path) -> std::io::Result<()> {
 /// In a worktree or submodule (`.git` is a file) git itself says where the
 /// shared exclude file lives.
 pub(crate) fn exclude_entry_from_git(project: &Path, entry: &str) -> std::io::Result<()> {
-    let dot_git = project.join(".git");
+    let Some(root) = project.ancestors().find(|a| a.join(".git").exists()) else {
+        return Ok(());
+    };
+    let dot_git = root.join(".git");
     let file = if dot_git.is_dir() {
         dot_git.join("info").join("exclude")
     } else if dot_git.is_file() {
-        if let Some(resolved) = resolve_git_file_exclude(project, &dot_git) {
+        if let Some(resolved) = resolve_git_file_exclude(root, &dot_git) {
             resolved
         } else {
-            let Some(path) = git(project, &["rev-parse", "--git-path", "info/exclude"]) else {
+            let Some(path) = git(root, &["rev-parse", "--git-path", "info/exclude"]) else {
                 return Ok(());
             };
-            project.join(path.trim()) // an absolute answer replaces `project`
+            root.join(path.trim()) // an absolute answer replaces `root`
         }
     } else {
         return Ok(());
@@ -169,14 +172,25 @@ pub(crate) fn exclude_entry_from_git(project: &Path, entry: &str) -> std::io::Re
     let Some(mut text) = crate::config::read_or_empty(&file) else {
         return Ok(());
     };
-    let bare = entry.trim_end_matches('/');
+    let scoped = match project
+        .strip_prefix(root)
+        .ok()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        Some(rel) => {
+            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+            format!("{rel_posix}/{}", entry.trim_start_matches('/'))
+        }
+        None => entry.to_string(),
+    };
+    let bare = scoped.trim_end_matches('/');
     if text.lines().any(|l| l.trim().trim_end_matches('/') == bare) {
         return Ok(());
     }
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(entry);
+    text.push_str(&scoped);
     text.push('\n');
     fs::write(file, text)
 }
@@ -258,6 +272,11 @@ pub fn git(project: &Path, args: &[&str]) -> Option<String> {
 /// None when git is missing or `project` is not a repository.
 pub fn status_entries(project: &Path) -> Option<Vec<(String, PathBuf)>> {
     let text = git(project, &["status", "--porcelain", "-z", "-uall"])?;
+    let sub = project
+        .ancestors()
+        .find(|a| a.join(".git").exists())
+        .and_then(|root| project.strip_prefix(root).ok())
+        .filter(|p| !p.as_os_str().is_empty());
     let mut files = Vec::new();
     // No filter on the iterator: a renamed file's old path may be shorter than
     // a status prefix, and skipping it there would eat the next real entry.
@@ -266,10 +285,23 @@ pub fn status_entries(project: &Path) -> Option<Vec<(String, PathBuf)>> {
         let Some(path) = e.get(3..).filter(|p| !p.is_empty()) else {
             continue;
         };
-        let code = e.get(..2).unwrap_or("  ").to_string();
-        files.push((code, PathBuf::from(path)));
         // A rename or copy is followed by its old path, with no status prefix.
-        if matches!(e.as_bytes()[0], b'R' | b'C') || matches!(e.as_bytes()[1], b'R' | b'C') {
+        let is_rename_or_copy =
+            matches!(e.as_bytes()[0], b'R' | b'C') || matches!(e.as_bytes()[1], b'R' | b'C');
+        let rel = if let Some(prefix) = sub {
+            let Ok(stripped) = Path::new(path).strip_prefix(prefix) else {
+                if is_rename_or_copy {
+                    entries.next();
+                }
+                continue;
+            };
+            stripped.to_path_buf()
+        } else {
+            PathBuf::from(path)
+        };
+        let code = e.get(..2).unwrap_or("  ").to_string();
+        files.push((code, rel));
+        if is_rename_or_copy {
             entries.next();
         }
     }

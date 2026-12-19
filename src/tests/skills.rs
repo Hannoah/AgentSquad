@@ -232,3 +232,46 @@ fn same_named_own_skills_are_kept_unless_overwrite_is_given() {
         .contains("Vault version."));
     let _ = fs::remove_dir_all(&proj);
 }
+
+#[cfg(unix)]
+#[test]
+fn dir_matches_tree_rejects_extra_symlink_and_matches_case_insensitively() {
+    let proj = scratch_dir("skills-symlink-case");
+    let mut vault = SkillVault::default();
+    upsert_skill(
+        &mut vault,
+        SkillEntry {
+            name: "lint".into(),
+            description: "Lint".into(),
+            source_path: None,
+            instructions: "Run lint.".into(),
+        },
+    )
+    .unwrap();
+    apply_skill_names(&proj, &vault, &["lint".into()], true).unwrap();
+    let skill_dir = proj.join(".claude/skills/lint");
+    std::os::unix::fs::symlink("/tmp", skill_dir.join("link")).unwrap();
+    let state = read_project_skills(&proj, &vault);
+    assert_eq!(state.vault_state.get("lint"), Some(&SyncState::Differs));
+
+    let mixed = proj.join(".claude/skills/MySkill");
+    fs::create_dir_all(&mixed).unwrap();
+    fs::write(
+        mixed.join("SKILL.md"),
+        "---\nname: MySkill\ndescription: x\n---\n",
+    )
+    .unwrap();
+    upsert_skill(
+        &mut vault,
+        SkillEntry {
+            name: "myskill".into(),
+            description: "x".into(),
+            source_path: None,
+            instructions: "y".into(),
+        },
+    )
+    .unwrap();
+    let state = read_project_skills(&proj, &vault);
+    assert!(!state.local_only.iter().any(|n| n == "MySkill"));
+    let _ = fs::remove_dir_all(&proj);
+}

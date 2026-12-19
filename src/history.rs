@@ -228,18 +228,60 @@ pub fn gather(path: &Path, started: SystemTime) -> (Vec<String>, Vec<String>) {
     (files, commits)
 }
 
-fn read_cursor(ledger_dir: &Path) -> Option<(PathBuf, u64)> {
-    let text = fs::read_to_string(ledger_dir.join(".history-cursor")).ok()?;
+const MAX_CURSOR_ENTRIES: usize = 32;
+
+fn same_transcript_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    } else {
+        a == b
+    }
+}
+
+fn read_cursors(ledger_dir: &Path) -> Vec<(PathBuf, u64)> {
+    let Ok(text) = fs::read_to_string(ledger_dir.join(".history-cursor")) else {
+        return Vec::new();
+    };
+    let tab_entries: Vec<(PathBuf, u64)> = text
+        .lines()
+        .filter_map(|line| {
+            let (off, path) = line.split_once('\t')?;
+            let offset = off.trim().parse::<u64>().ok()?;
+            let path = path.trim();
+            (!path.is_empty()).then(|| (PathBuf::from(path), offset))
+        })
+        .collect();
+    if !tab_entries.is_empty() {
+        return tab_entries;
+    }
+    // Legacy single-entry format: line 1 = path, line 2 = offset.
     let mut lines = text.lines();
-    let path = PathBuf::from(lines.next()?.trim());
-    let offset = lines.next()?.trim().parse::<u64>().ok()?;
-    Some((path, offset))
+    let Some(path) = lines.next().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let Some(offset) = lines.next().and_then(|s| s.trim().parse::<u64>().ok()) else {
+        return Vec::new();
+    };
+    vec![(PathBuf::from(path), offset)]
 }
 
 fn write_cursor(ledger_dir: &Path, jsonl: &Path, offset: u64) {
-    let _ = fs::write(
-        ledger_dir.join(".history-cursor"),
-        format!("{}\n{offset}\n", jsonl.display()),
+    let mut entries = read_cursors(ledger_dir);
+    entries.retain(|(p, _)| !same_transcript_path(p, jsonl));
+    entries.push((jsonl.to_path_buf(), offset));
+    if entries.len() > MAX_CURSOR_ENTRIES {
+        let drop_n = entries.len() - MAX_CURSOR_ENTRIES;
+        entries.drain(..drop_n);
+    }
+    let mut content = String::new();
+    for (p, off) in entries {
+        content.push_str(&format!("{off}\t{}\n", p.display()));
+    }
+    let _ = crate::config::atomic_write_bytes(
+        &ledger_dir.join(".history-cursor"),
+        content.as_bytes(),
+        false,
     );
 }
 
@@ -531,17 +573,16 @@ pub(crate) fn extract_claude_turns(
 
 /// New turns from `jsonl` (the path the session's own hooks reported) since
 /// the project's cursor.
-fn gather_claude_transcript(project: &Path, jsonl: &Path, started: SystemTime) -> Option<String> {
+pub(crate) fn gather_claude_transcript(
+    project: &Path,
+    jsonl: &Path,
+    started: SystemTime,
+) -> Option<String> {
     let ledger_dir = project.join(crate::ledger::DIR);
-    let stored = read_cursor(&ledger_dir).and_then(|(p, off)| {
-        let same = if cfg!(windows) {
-            p.to_string_lossy()
-                .eq_ignore_ascii_case(&jsonl.to_string_lossy())
-        } else {
-            p == jsonl
-        };
-        same.then_some(off)
-    });
+    let stored = read_cursors(&ledger_dir)
+        .into_iter()
+        .find(|(p, _)| same_transcript_path(p, jsonl))
+        .map(|(_, off)| off);
     let (md, new_offset) =
         extract_claude_turns(jsonl, stored, stored.is_none().then_some(started))?;
     write_cursor(&ledger_dir, jsonl, new_offset);

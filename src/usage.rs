@@ -284,20 +284,26 @@ pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
         &[("sh", "-c")]
     };
     for (shell, flag) in shells {
-        let Ok(mut child) = Command::new(shell)
-            .args([flag, command])
+        let mut cmd = Command::new(shell);
+        cmd.args([flag, command])
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+        let Ok(mut child) = cmd.spawn() else {
             continue;
         };
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(input.as_bytes());
         }
-        let out = child.wait_with_output().ok()?;
+        let Ok(out) = child.wait_with_output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
         return Some(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     None

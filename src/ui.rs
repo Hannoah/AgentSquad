@@ -707,15 +707,58 @@ pub fn confirm_apply_lines(tag: &str, running: usize) -> Vec<Line<'static>> {
     ]
 }
 /// Centered rect of an exact size, clamped to `area`.
+fn wrapped_line_rows(line: &Line, max_w: usize) -> usize {
+    if max_w == 0 {
+        return 1;
+    }
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    if text.is_empty() {
+        return 1;
+    }
+    // Conservative word-wrap estimate matching ratatui's `Wrap { trim: false }`.
+    let mut rows = 1usize;
+    let mut col = 0usize;
+    let mut i = 0usize;
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let rest = &text[i..];
+        let is_ws = rest.chars().next().is_some_and(char::is_whitespace);
+        let tok_len = rest
+            .char_indices()
+            .find(|(_, ch)| ch.is_whitespace() != is_ws)
+            .map_or(rest.len(), |(idx, _)| idx);
+        let tok = &rest[..tok_len];
+        let tok_w = crate::config::width(tok);
+        if col > 0 && col + tok_w > max_w {
+            rows += 1;
+            col = 0;
+        }
+        if tok_w > max_w {
+            for ch in tok.chars() {
+                let cw = crate::config::width(&ch.to_string());
+                if col > 0 && col + cw > max_w {
+                    rows += 1;
+                    col = 0;
+                }
+                col += cw;
+            }
+        } else {
+            col += tok_w;
+        }
+        i += tok_len;
+    }
+    rows
+}
+
 /// Popup sized to its text: as wide as the longest line (kept between 40 and
-/// 64 columns) and as tall as the lines, centered.
+/// 64 columns) and as tall as the wrapped lines, centered.
 pub fn modal_rect(lines: &[Line], area: ratatui::layout::Rect) -> ratatui::layout::Rect {
     let widest = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
-    fixed_rect(
-        widest.saturating_add(4).clamp(40, 64),
-        lines.len() as u16 + 2,
-        area,
-    )
+    let w = widest.saturating_add(4).clamp(40, 64).min(area.width);
+    let inner_w = usize::from(w.saturating_sub(2).max(1));
+    let wrapped_h: usize = lines.iter().map(|l| wrapped_line_rows(l, inner_w)).sum();
+    let h = wrapped_h.min(usize::from(u16::MAX - 2)) as u16;
+    fixed_rect(w, h.saturating_add(2), area)
 }
 /// A click on a confirmation's hint row ("y confirms | n / Esc cancels"):
 /// Some(true) on the yes part, Some(false) on the rest of that row.
@@ -725,9 +768,14 @@ pub fn confirm_click(
     col: u16,
     row: u16,
 ) -> Option<bool> {
-    let hint_row = popup.y + lines.len() as u16; // top border, then the lines
+    let hint_row = popup.bottom().saturating_sub(2); // bottom border, then the hint row
     let left = popup.x + 1;
-    if lines.is_empty() || row != hint_row || col < left || col + 1 >= popup.right() {
+    if lines.is_empty()
+        || popup.height < 3
+        || row != hint_row
+        || col < left
+        || col + 1 >= popup.right()
+    {
         return None;
     }
     let text: String = lines

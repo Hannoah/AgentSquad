@@ -1014,3 +1014,43 @@ fn add_field_hints_and_popup_footer_adapt_to_context() {
     assert!(!narrow.contains("closes"));
     assert!(text(add_field_hints(10, 80)).contains("toggle"));
 }
+
+#[test]
+fn modal_rect_grows_for_wrapped_lines_and_confirm_click_hits_bottom_row() {
+    let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+    let lines = vec![
+        Line::from("Remove worktree?"),
+        Line::from(format!(
+            "Removes worktree {} if clean; branch stays.",
+            "a".repeat(60)
+        )),
+        Line::from(""),
+        Line::from("y confirms | n / Esc cancels"),
+    ];
+    let popup = modal_rect(&lines, area);
+    assert_eq!(popup.width, 64);
+    assert!(
+        popup.height > lines.len() as u16 + 2,
+        "height={}",
+        popup.height
+    );
+    let hint_row = popup.bottom() - 2;
+    assert_eq!(
+        confirm_click(&lines, popup, popup.x + 1, hint_row),
+        Some(true)
+    );
+    assert_eq!(
+        confirm_click(&lines, popup, popup.x + 14, hint_row),
+        Some(false)
+    );
+    assert_eq!(
+        confirm_click(&lines, popup, popup.x + 1, hint_row - 1),
+        None
+    );
+}
+
+#[test]
+fn wrap_text_lines_wraps_long_and_cjk_lines() {
+    let wrapped = crate::app::wrap_text_lines("abcdef\n\n한글테스트", 4);
+    assert_eq!(wrapped, vec!["abcd", "ef", "", "한글", "테스", "트"]);
+}

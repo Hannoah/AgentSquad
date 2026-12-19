@@ -278,6 +278,71 @@ fn relocate_renames_agent_and_followers() {
     // A service is named after its program, not its folder.
     assert_eq!(relocate(&mut p, 3, PathBuf::from("/q/other")), "node");
     assert_eq!(p[3].path, PathBuf::from("/q/other"));
+    // Remote agents keep their remote name instead of `user@vm:`.
+    p.push(mk("vm", "user@vm:", Kind::Agent, None));
+    assert_eq!(relocate(&mut p, 4, PathBuf::from("user@vm:")), "vm");
+    assert_eq!(relocate(&mut p, 4, PathBuf::from("user@vm:app")), "app");
+}
+
+#[test]
+fn persist_remove_clears_dangling_reports_to() {
+    let file = env::temp_dir().join(format!(
+        "agentsquad-persist-rm-reports-{}.toml",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&file);
+    let _guard = env_lock();
+    let prev = env::var_os("AGENTSQUAD_CONFIG");
+    env::set_var("AGENTSQUAD_CONFIG", &file);
+    let mk = |name: &str, under: Option<&str>| Project {
+        name: name.into(),
+        path: PathBuf::from("x"),
+        command: vec!["sh".into()],
+        kind: Kind::Agent,
+        autostart: false,
+        ledger: false,
+        reports_to: under.map(String::from),
+        pinned: false,
+        restart_on_crash: false,
+        worktree: false,
+    };
+    save(&Config {
+        projects: vec![mk("boss", None), mk("sub", Some("BOSS"))],
+        ..Default::default()
+    })
+    .unwrap();
+    persist_remove("boss").unwrap();
+    let after = load().unwrap();
+    assert_eq!(after.projects.len(), 1);
+    assert_eq!(after.projects[0].reports_to, None);
+    match prev {
+        Some(v) => env::set_var("AGENTSQUAD_CONFIG", v),
+        None => env::remove_var("AGENTSQUAD_CONFIG"),
+    }
+    let _ = fs::remove_file(&file);
+}
+
+#[test]
+fn atomic_write_bytes_handles_concurrent_threads() {
+    let dir = scratch_dir("atomic-concurrent");
+    let target = dir.join("shared.json");
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let p = target.clone();
+            std::thread::spawn(move || {
+                for j in 0..10 {
+                    let payload = format!("writer-{i}-iter-{j}\n");
+                    atomic_write_bytes(&p, payload.as_bytes(), true).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    let got = fs::read_to_string(&target).unwrap();
+    assert!(got.starts_with("writer-") && got.ends_with('\n'), "{got}");
+    let _ = fs::remove_dir_all(&dir);
 }
 #[test]
 fn persist_helpers_keep_other_writers_projects() {
@@ -294,8 +359,8 @@ fn persist_helpers_keep_other_writers_projects() {
         restart_on_crash: false,
         worktree: false,
     };
-    // Single-threaded section: AGENTSQUAD_CONFIG is process-global, and
-    // no other test reads it.
+    // Single-threaded section: AGENTSQUAD_CONFIG is process-global.
+    let _guard = env_lock();
     env::set_var("AGENTSQUAD_CONFIG", &file);
     save_to(
         &Config {

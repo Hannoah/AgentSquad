@@ -899,7 +899,7 @@ pub(crate) struct App {
     pub(crate) mgmt_sel: Option<usize>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,
-    pub(crate) jump_at: Instant,
+    pub(crate) jump_at: Option<Instant>,
     pub(crate) quit: bool,
 }
 
@@ -1070,7 +1070,7 @@ impl App {
             show_notifications: false,
             mgmt_sel: None,
             jump_buf: String::new(),
-            jump_at: Instant::now() - Duration::from_secs(10),
+            jump_at: None,
             notifications: std::collections::VecDeque::new(),
             quit: false,
         }
@@ -1808,7 +1808,8 @@ impl App {
             self.dirty |= ack_changed;
             s.acked = acked;
             let status_changed = phase_now != phase_before || s.status.is_running() != was_running;
-            self.dirty |= status_changed || (changed && selected);
+            let pane_covered = self.history.is_some() || self.git_view.is_some();
+            self.dirty |= status_changed || (changed && selected && !pane_covered);
             sessions_changed |= changed || status_changed || ack_changed;
             if changed {
                 if let Some(qr) = self.quick_reply.as_mut().filter(|q| q.pi == pi) {
@@ -1940,7 +1941,7 @@ impl App {
                 // Forget crash streaks for gone or clean sessions, and for
                 // sessions healthy long enough to break the streak.
                 let settled = match self.sessions.get(pi).and_then(|o| o.as_ref()) {
-                    None => true,
+                    None => !self.is_starting(pi),
                     Some(s) if s.status.is_running() => s
                         .started
                         .is_some_and(|t| t.elapsed() >= AUTO_RESTART_RESET_AFTER),
@@ -2328,7 +2329,7 @@ pub(crate) struct History {
     text: String,
     /// Columns the text is wrapped to, as last drawn.
     wrap_w: std::cell::Cell<u16>,
-    cached_rows: std::cell::Cell<(u16, usize)>,
+    wrapped: std::cell::RefCell<(u16, Vec<String>)>,
     /// Seconds local time is ahead of UTC, for the list's time labels.
     offset: i64,
 }
@@ -2347,7 +2348,7 @@ impl History {
             scroll: 0,
             text: String::new(),
             wrap_w: std::cell::Cell::new(u16::MAX),
-            cached_rows: std::cell::Cell::new((0, 0)),
+            wrapped: std::cell::RefCell::new((0, Vec::new())),
             offset: utc_offset_secs(),
         };
         h.load();
@@ -2358,7 +2359,7 @@ impl History {
     }
     fn load(&mut self) {
         self.scroll = 0;
-        self.cached_rows.set((0, 0));
+        *self.wrapped.borrow_mut() = (0, Vec::new());
         self.text = self.current().map_or_else(String::new, |(_, p)| {
             const TAIL_BYTES: usize = 400_000;
             let raw = match std::fs::File::open(p) {
@@ -2410,15 +2411,16 @@ impl History {
     /// output) wrap, and counting them as one row left the end out of reach.
     // ponytail: counts column wrapping; word wrap can add a row or two, well
     // inside the page that is still on screen at the last scroll position.
-    fn rows(&self) -> usize {
-        let w = self.wrap_w.get();
-        let (cw, cr) = self.cached_rows.get();
-        if cw == w && w != 0 {
-            return cr;
+    fn wrapped_lines(&self) -> std::cell::Ref<'_, Vec<String>> {
+        let w = self.wrap_w.get().max(1);
+        if self.wrapped.borrow().0 != w {
+            let lines = wrap_text_lines(&self.text, w);
+            *self.wrapped.borrow_mut() = (w, lines);
         }
-        let n = wrapped_rows(&self.text, w);
-        self.cached_rows.set((w, n));
-        n
+        std::cell::Ref::map(self.wrapped.borrow(), |(_, lines)| lines)
+    }
+    fn rows(&self) -> usize {
+        self.wrapped_lines().len()
     }
     fn max_scroll(&self) -> u16 {
         self.rows().saturating_sub(1).min(u16::MAX as usize) as u16
@@ -2427,6 +2429,31 @@ impl History {
         let next = (self.scroll as isize + delta).clamp(0, self.max_scroll() as isize);
         self.scroll = next as u16;
     }
+}
+
+pub(crate) fn wrap_text_lines(text: &str, wrap_w: u16) -> Vec<String> {
+    let w = usize::from(wrap_w).max(1);
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut cur = String::new();
+        let mut cur_w = 0usize;
+        for ch in line.chars() {
+            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if cur_w > 0 && cur_w + cw > w {
+                out.push(std::mem::take(&mut cur));
+                cur_w = 0;
+            }
+            cur.push(ch);
+            cur_w += cw;
+        }
+        out.push(cur);
+    }
+    out
 }
 
 pub(crate) fn wrapped_rows(text: &str, wrap_w: u16) -> usize {

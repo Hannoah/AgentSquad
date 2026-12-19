@@ -622,16 +622,28 @@ pub fn remove_tools(dir: &Path, names: &[String]) -> Result<usize> {
 
     for name in &targets {
         let mut hit = false;
-        if claude_map.contains_key(name)
-            || agy_map.contains_key(name)
-            || codex_map.contains_key(name)
+        for key in claude_map
+            .keys()
+            .chain(agy_map.keys())
+            .chain(codex_map.keys())
         {
-            mcp_remove.push(name.clone());
-            hit = true;
+            if key.eq_ignore_ascii_case(name) {
+                if !mcp_remove.contains(key) {
+                    mcp_remove.push(key.clone());
+                }
+                hit = true;
+            }
         }
-        if cli_map.remove(name).is_some() {
-            cli_changed = true;
-            hit = true;
+        let cli_keys: Vec<String> = cli_map
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case(name))
+            .cloned()
+            .collect();
+        for key in cli_keys {
+            if cli_map.remove(&key).is_some() {
+                cli_changed = true;
+                hit = true;
+            }
         }
         if hit {
             removed += 1;

@@ -88,7 +88,9 @@ impl App {
                 let Some(pi) = self.confirm_merge.take() else {
                     return;
                 };
-                let p = &self.cfg.projects[pi];
+                let Some(p) = self.cfg.projects.get(pi) else {
+                    return;
+                };
                 let (name, path, tx) = (p.name.clone(), p.path.clone(), self.wt_tx.clone());
                 // Its files must be free before git touches them.
                 self.stop_slot(pi, "merging back");
@@ -102,6 +104,87 @@ impl App {
             Some(false) => self.confirm_merge = None,
             None => {}
         }
+    }
+
+    /// Remove project slot `pi`, clear dangling `reports_to` links, stop its
+    /// session in the background, and remap/clear every `pi`-indexed state.
+    pub(crate) fn remove_slot_and_remap(&mut self, pi: usize) -> Option<Project> {
+        let remap = |i: usize| -> Option<usize> {
+            if i == pi {
+                None
+            } else if i > pi {
+                Some(i - 1)
+            } else {
+                Some(i)
+            }
+        };
+        let focused_pi = (self.mode == Mode::Focus)
+            .then(|| self.order.get(self.selected).copied())
+            .flatten();
+        let prev_sel_pi = self.order.get(self.selected).copied();
+        let (gone, slot) = remove_project_slot(&mut self.cfg.projects, &mut self.sessions, pi)?;
+        if let Some(sess) = slot {
+            stop_in_background(sess);
+        }
+        for q in &mut self.cfg.projects {
+            if q.reports_to
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case(&gone.name))
+            {
+                q.reports_to = None;
+            }
+        }
+        self.confirm_stop = self.confirm_stop.and_then(remap);
+        self.confirm_remove = self.confirm_remove.and_then(remap);
+        self.confirm_restart = self.confirm_restart.and_then(remap);
+        self.confirm_merge = self.confirm_merge.and_then(remap);
+        self.context_menu = self.context_menu.and_then(remap);
+        if let Some(sel) = &mut self.sel {
+            match remap(sel.pi) {
+                Some(npi) => sel.pi = npi,
+                None => self.sel = None,
+            }
+        }
+        if let Some(qr) = &mut self.quick_reply {
+            match remap(qr.pi) {
+                Some(npi) => qr.pi = npi,
+                None => self.quick_reply = None,
+            }
+        }
+        if let Some(gv) = &mut self.git_view {
+            match remap(gv.pi) {
+                Some(npi) => gv.pi = npi,
+                None => self.git_view = None,
+            }
+        }
+        if let Some(vm) = &mut self.vault_modal {
+            if let crate::app::vault::VaultTarget::Project(i) = vm.target {
+                match remap(i) {
+                    Some(npi) => vm.target = crate::app::vault::VaultTarget::Project(npi),
+                    None => self.vault_modal = None,
+                }
+            }
+        }
+        if let Some(gs) = &mut self.gsearch {
+            gs.hits.retain_mut(|h| {
+                if let Some(npi) = remap(h.pi) {
+                    h.pi = npi;
+                    true
+                } else {
+                    false
+                }
+            });
+            gs.sel = gs.sel.min(gs.hits.len().saturating_sub(1));
+        }
+        self.order = self.order.iter().filter_map(|&i| remap(i)).collect();
+        self.selected = prev_sel_pi
+            .and_then(remap)
+            .and_then(|target| self.order.iter().position(|&x| x == target))
+            .unwrap_or_else(|| self.selected.min(self.order.len().saturating_sub(1)));
+        if focused_pi == Some(pi) {
+            self.mode = Mode::Manager;
+        }
+        Some(gone)
     }
 
     /// A merge back finished: drop the project when its worktree is gone.
@@ -121,11 +204,7 @@ impl App {
         if let (true, Some(pi)) = (removed, pi) {
             match persist_remove(name) {
                 Ok(()) => {
-                    if let Some((_, Some(sess))) =
-                        remove_project_slot(&mut self.cfg.projects, &mut self.sessions, pi)
-                    {
-                        stop_in_background(sess);
-                    }
+                    self.remove_slot_and_remap(pi);
                     self.refresh_prefixes();
                     self.refresh_filter();
                     ledger::write_rosters(&self.cfg.projects);
@@ -207,11 +286,16 @@ impl App {
         enable_chain_ledger(&mut self.cfg.projects, last);
         ledger::report_transfer(&self.cfg.projects, &name, None);
         ledger::write_rosters(&self.cfg.projects);
-        // The new agent must be visible, so drop any filter and select it.
-        self.filter_buf.clear();
-        self.refresh_prefixes();
-        self.refresh_filter();
-        self.selected = self.order.iter().position(|&x| x == last).unwrap_or(0);
+        if self.mode == Mode::Focus {
+            self.refresh_prefixes();
+            self.refresh_filter();
+        } else {
+            // The new agent must be visible, so drop any filter and select it.
+            self.filter_buf.clear();
+            self.refresh_prefixes();
+            self.refresh_filter();
+            self.selected = self.order.iter().position(|&x| x == last).unwrap_or(0);
+        }
         self.message = (
             format!("Registered {name} on branch {branch}: Enter starts it"),
             Notice::Info,
@@ -948,20 +1032,16 @@ impl App {
         match confirm_destructive_key(k.code) {
             Some(true) => {
                 if let Some(pi) = self.confirm_remove.take() {
+                    let Some(p) = self.cfg.projects.get(pi) else {
+                        return;
+                    };
                     // Save first: a failed save leaves the project and
                     // its running session untouched.
-                    let name = self.cfg.projects[pi].name.clone();
+                    let name = p.name.clone();
                     match persist_remove(&name) {
                         Ok(()) => {
                             self.stop_slot(pi, "project removed");
-                            let gone =
-                                remove_project_slot(&mut self.cfg.projects, &mut self.sessions, pi)
-                                    .map(|(p, slot)| {
-                                        if let Some(sess) = slot {
-                                            stop_in_background(sess);
-                                        }
-                                        p
-                                    });
+                            let gone = self.remove_slot_and_remap(pi);
                             // A worktree squad made goes too, unless it holds
                             // changes (git refuses) or another project uses it.
                             if let Some(path) =
@@ -1253,6 +1333,7 @@ impl App {
             .get_mut(pi)
             .and_then(|o| o.as_mut())
             .map_or_else(Vec::new, |s| s.tail_lines_snapshot(10));
+        self.mode = Mode::Manager;
         self.quick_reply = Some(QuickReply {
             pi,
             tail,

@@ -192,9 +192,19 @@ pub fn install_path() -> Option<PathBuf> {
 /// Replace `current` with `new`. Windows lets a running exe be renamed but
 /// not overwritten, so move it aside first and put it back if the copy fails.
 pub fn swap_binary(new: &Path, current: &Path) -> Result<()> {
-    let mut old = current.as_os_str().to_owned();
-    old.push(format!(".old-{}", std::process::id()));
-    let old = PathBuf::from(old);
+    let pid = std::process::id();
+    let mut old = {
+        let mut s = current.as_os_str().to_owned();
+        s.push(format!(".old-{pid}"));
+        PathBuf::from(s)
+    };
+    let mut n = 1u32;
+    while old.exists() {
+        let mut s = current.as_os_str().to_owned();
+        s.push(format!(".old-{pid}-{n}"));
+        old = PathBuf::from(s);
+        n += 1;
+    }
     fs::rename(current, &old)
         .with_context(|| format!("Cannot move {} aside", current.display()))?;
     if let Err(e) = fs::copy(new, current) {

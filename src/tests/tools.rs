@@ -166,3 +166,27 @@ fn tool_vault_syncs_mcp_across_all_agents_and_cli_to_squad_tools() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn remove_tools_matches_case_insensitively() {
+    let dir = scratch_dir("tools-remove-case");
+    let proj = dir.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let mut vault = ToolVault::default();
+    upsert_tool(
+        &mut vault,
+        ToolEntry {
+            name: "GitHub".into(),
+            kind: ToolKind::Mcp,
+            command: "npx -y pkg".into(),
+            description: String::new(),
+            env: BTreeMap::new(),
+        },
+    )
+    .unwrap();
+    apply_tool_names(&proj, &vault, &["github".into()]).unwrap();
+    let removed = remove_tools(&proj, &["github".into()]).unwrap();
+    assert_eq!(removed, 1);
+    assert!(!proj.join(".mcp.json").exists());
+    let _ = fs::remove_dir_all(&dir);
+}

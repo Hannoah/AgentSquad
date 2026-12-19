@@ -552,3 +552,39 @@ fn hookless_agents_get_the_sitrep_reminder_typed_once() {
     drop(s);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn monorepo_subfolder_status_diff_and_exclude_are_scoped() {
+    let root = scratch_dir("monorepo-ledger");
+    let sub = root.join("packages/api");
+    let other = root.join("packages/web");
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&root)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    fs::write(sub.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::write(other.join("index.js"), "console.log(1);\n").unwrap();
+    let entries = crate::ledger::status_entries(&sub).unwrap();
+    let paths: Vec<_> = entries.iter().map(|(_, p)| p.clone()).collect();
+    assert!(paths.contains(&PathBuf::from("main.rs")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|p| p.to_string_lossy().contains("web")),
+        "{paths:?}"
+    );
+    let diff = crate::ledger::file_diff(&sub, "??", std::path::Path::new("main.rs"));
+    assert!(diff.contains("fn main()"), "{diff}");
+    crate::ledger::exclude_entry_from_git(&sub, ".env").unwrap();
+    let excl = fs::read_to_string(root.join(".git/info/exclude")).unwrap();
+    assert!(
+        excl.lines().any(|l| l.trim() == "packages/api/.env"),
+        "{excl}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

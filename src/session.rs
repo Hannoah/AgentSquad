@@ -857,6 +857,8 @@ impl Session {
                         while !g.closed && g.buf.len() >= PTY_BUF_CAP {
                             g = reader_buf.space.wait(g).unwrap_or_else(|e| e.into_inner());
                         }
+                        // Keep draining after `closed` until EOF: macOS `ttyclose()` waits for
+                        // the PTY output queue to drain before `Session::drop`'s `child.wait()` returns.
                         if !g.closed {
                             g.buf.extend_from_slice(&raw[..n]);
                         }
@@ -972,7 +974,7 @@ impl Session {
         if q_lower.is_empty() {
             return Vec::new();
         }
-        let saved = self.scroll;
+        let saved = self.parser.screen().scrollback();
         let total_sb = self.parser.screen().scrollback_len();
         let (rows_nz, cols_nz) = self.parser.screen().size();
         let (rows, cols) = (usize::from(rows_nz.get()), cols_nz.get());
@@ -1007,6 +1009,7 @@ impl Session {
             start = base + rows;
         }
         self.parser.screen_mut().set_scrollback(saved);
+        self.scroll = self.parser.screen().scrollback();
         out
     }
     /// Count case-insensitive (ASCII) matches across scrollback and live screen
@@ -1016,7 +1019,7 @@ impl Session {
         if q_lower.is_empty() {
             return 0;
         }
-        let saved = self.scroll;
+        let saved = self.parser.screen().scrollback();
         let total_sb = self.parser.screen().scrollback_len();
         let (rows_nz, cols_nz) = self.parser.screen().size();
         let (rows, cols) = (usize::from(rows_nz.get()), cols_nz.get());
@@ -1039,6 +1042,7 @@ impl Session {
             start = base + rows;
         }
         self.parser.screen_mut().set_scrollback(saved);
+        self.scroll = self.parser.screen().scrollback();
         total
     }
     /// Matches currently visible on screen: `(vis_row, logical_line, col_start, col_end)`.
@@ -1139,6 +1143,7 @@ impl Session {
             self.drain_buf.drain(..consumed);
         }
         if received_output {
+            self.scroll = self.parser.screen().scrollback();
             self.gen += 1;
             self.flags_stale = true;
         }
@@ -1146,8 +1151,10 @@ impl Session {
         // answer is worth; one scan per 100 ms is plenty for a status icon.
         if self.flags_stale && self.last_flags.elapsed() >= FLAGS_EVERY {
             let before = (self.cached_needs_input, self.cached_working_text);
+            let hint_before = self.prompt_hint.clone();
             self.refresh_screen_flags();
-            changed |= before != (self.cached_needs_input, self.cached_working_text);
+            changed |= before != (self.cached_needs_input, self.cached_working_text)
+                || hint_before != self.prompt_hint;
         }
         if self.hook_file.is_some() && self.hook_checked.elapsed() >= FLAGS_EVERY {
             self.hook_checked = Instant::now();
@@ -1241,7 +1248,7 @@ impl Session {
         {
             let tail = self.tail_text(12);
             self.prompt_hint = prompt_summary(&tail);
-        } else if phase == AgentPhase::Done && !self.cached_needs_input {
+        } else if matches!(phase, AgentPhase::Done | AgentPhase::Idle) && !self.cached_needs_input {
             self.prompt_hint = None;
         }
         true
@@ -1314,6 +1321,7 @@ impl Session {
             NonZero::new(rows.max(1)).unwrap(),
             NonZero::new(cols.max(1)).unwrap(),
         );
+        self.scroll = self.parser.screen().scrollback();
         self.gen += 1;
         self.resized = Some(Instant::now());
         self.flags_stale = true;
@@ -1577,10 +1585,6 @@ impl Session {
                     .clone_from_slice(&c.buf.content[src_start..src_start + row_len]);
             }
         }
-    }
-    /// Paint the terminal screen directly into `buf` at `area`.
-    pub fn paint(&self, buf: &mut Buffer, area: Rect) {
-        paint_screen_to_buffer(self.parser.screen(), buf, area);
     }
 }
 

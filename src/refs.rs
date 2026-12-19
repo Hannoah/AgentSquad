@@ -306,16 +306,20 @@ pub fn parse_managed_refs(text: &str) -> BTreeMap<String, (String, String)> {
         let Some((name, after_name)) = rest.split_once("** (") else {
             continue;
         };
-        let Some((url, after_url)) = after_name.split_once(')') else {
+        let (url, desc) = if let Some((u, d)) = after_name.split_once("): ") {
+            (u, d.trim())
+        } else if let Some(u) = after_name.strip_suffix(')') {
+            (u, "")
+        } else if let Some((u, tail)) = after_name.rsplit_once(')') {
+            let d = tail.trim().strip_prefix(':').map(str::trim).unwrap_or("");
+            (u, d)
+        } else {
             continue;
         };
-        let desc = after_url
-            .trim()
-            .strip_prefix(':')
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string();
-        out.insert(name.trim().to_string(), (url.trim().to_string(), desc));
+        out.insert(
+            name.trim().to_string(),
+            (url.trim().to_string(), desc.to_string()),
+        );
     }
     out
 }

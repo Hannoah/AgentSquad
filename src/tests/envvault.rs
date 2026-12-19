@@ -262,3 +262,23 @@ fn dollar_values_are_single_quoted_so_expanders_keep_them() {
     assert_eq!(format_dotenv_line("P", "it's $x"), r#"P="it's $x""#);
     assert_eq!(format_dotenv_line("P", "a b"), r#"P="a b""#);
 }
+
+#[test]
+fn parse_dotenv_line_handles_quoted_inline_comments_and_bom() {
+    assert_eq!(
+        parse_dotenv_line("API_KEY=\"sk-live-123\" # prod"),
+        Some(("API_KEY".into(), "sk-live-123".into()))
+    );
+    assert_eq!(
+        parse_dotenv_line("PASS='pa$word' # local"),
+        Some(("PASS".into(), "pa$word".into()))
+    );
+    assert_eq!(
+        parse_dotenv_line("\u{feff}OPENAI_API_KEY=old"),
+        Some(("OPENAI_API_KEY".into(), "old".into()))
+    );
+    assert_eq!(
+        parse_dotenv_line("ESCAPED=\"a\\\"b\" # note"),
+        Some(("ESCAPED".into(), "a\"b".into()))
+    );
+}

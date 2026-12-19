@@ -104,6 +104,10 @@ impl Drop for Watched {
         }
     }
 }
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 fn scratch_dir(tag: &str) -> PathBuf {
     let d = env::temp_dir().join(format!("squad-test-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

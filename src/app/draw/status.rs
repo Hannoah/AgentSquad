@@ -232,9 +232,9 @@ impl App {
             if focus_scrolled {
                 bar.extend(hint_spans(hints_that_fit(
                     &[
-                        ("↑↓/PgUp/PgDn", "scroll"),
+                        ("⇧↑↓/⇧PgUp/⇧PgDn", "scroll"),
                         ("Esc/⇧End", "live"),
-                        ("/", "find"),
+                        ("Ctrl+Q F", "find"),
                     ],
                     input_w,
                 )));

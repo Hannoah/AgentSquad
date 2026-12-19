@@ -184,3 +184,24 @@ fn parse_cputime_handles_days_hours_minutes_seconds() {
     );
     assert_eq!(crate::sys::parse_cputime("invalid"), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn kill_refusal_blocks_same_process_group_leader() {
+    let mut table = crate::sys::ProcTable {
+        children: std::collections::HashMap::new(),
+        names: std::collections::HashMap::new(),
+        usage: std::collections::HashMap::new(),
+        pgid: std::collections::HashMap::new(),
+    };
+    // Sibling leader P (pid 500) shares pgid 500 with squad (pid 600).
+    table.pgid.insert(500, 500);
+    table.pgid.insert(600, 500);
+    assert_eq!(
+        crate::sys::kill_refusal_in_table(500, 600, &table),
+        Some("squad runs inside it")
+    );
+    // Unrelated group is allowed.
+    table.pgid.insert(700, 700);
+    assert_eq!(crate::sys::kill_refusal_in_table(700, 600, &table), None);
+}

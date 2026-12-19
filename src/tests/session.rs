@@ -809,3 +809,37 @@ fn pty_capture_deduplicates_output_and_records_prompts() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn session_scroll_stays_synced_on_resize_and_search() {
+    let dir = scratch_dir("scroll-sync");
+    let p = Project {
+        name: "scroll-sync".into(),
+        path: dir.clone(),
+        command: shell(),
+        kind: Kind::Agent,
+        autostart: false,
+        ledger: false,
+        reports_to: None,
+        pinned: false,
+        restart_on_crash: false,
+        worktree: false,
+    };
+    let mut s = Session::spawn(&p, 6, 40).unwrap();
+    for i in 0..20 {
+        s.parser.process(format!("line {i}\r\n").as_bytes());
+    }
+    s.scroll_by(5);
+    assert_eq!(s.scroll, 5);
+    assert_eq!(s.parser.screen().scrollback(), 5);
+    // Output arriving while scrolled up advances vt100 scrollback; count_scrollback_matches preserves it.
+    s.parser.process(b"extra 1\r\nextra 2\r\n");
+    let _ = s.count_scrollback_matches("line");
+    assert_eq!(s.scroll, s.parser.screen().scrollback());
+    // Resize resets vt100 scrollback to 0; s.scroll must reset too.
+    s.resize(10, 50).unwrap();
+    assert_eq!(s.scroll, 0);
+    assert_eq!(s.parser.screen().scrollback(), 0);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

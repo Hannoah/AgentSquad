@@ -594,6 +594,7 @@ impl App {
                     Ok(()) => {
                         self.env_vault = next_vault;
                         modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
                         self.add.env.remove(target_name);
                         modal.sel = modal.sel.min(self.env_vault.vars.len().saturating_sub(1));
                         self.propagate_env_change(modal, target_name, None);
@@ -608,6 +609,7 @@ impl App {
                     Ok(()) => {
                         self.skills_vault = next_vault;
                         modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
                         self.add.skills.remove(target_name);
                         modal.sel = modal
                             .sel
@@ -623,6 +625,7 @@ impl App {
                     Ok(()) => {
                         self.tools_vault = next_vault;
                         modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
                         self.add.tools.remove(target_name);
                         modal.sel = modal
                             .sel
@@ -638,6 +641,7 @@ impl App {
                     Ok(()) => {
                         self.refs_vault = next_vault;
                         modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
                         self.add.refs.remove(target_name);
                         modal.sel = modal
                             .sel
@@ -655,6 +659,7 @@ impl App {
                     Ok(()) => {
                         self.models_vault = next_vault;
                         modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
                         modal.sel = modal
                             .sel
                             .min(self.models_vault.models.len().saturating_sub(1));

@@ -252,3 +252,28 @@ fn apply_sync_diff_and_unapply_across_project_instruction_files() {
         "# Gemini Rules\n"
     );
 }
+
+#[test]
+fn parse_managed_refs_preserves_parentheses_in_urls() {
+    let block = concat!(
+        "<!-- agentsquad:references:start -->\n",
+        "- **rust** (https://en.wikipedia.org/wiki/Rust_(programming_language)): Rust docs\n",
+        "- **bare** (https://en.wikipedia.org/wiki/C_(programming_language))\n",
+        "<!-- agentsquad:references:end -->\n"
+    );
+    let parsed = parse_managed_refs(block);
+    assert_eq!(
+        parsed.get("rust"),
+        Some(&(
+            "https://en.wikipedia.org/wiki/Rust_(programming_language)".into(),
+            "Rust docs".into()
+        ))
+    );
+    assert_eq!(
+        parsed.get("bare"),
+        Some(&(
+            "https://en.wikipedia.org/wiki/C_(programming_language)".into(),
+            "".into()
+        ))
+    );
+}

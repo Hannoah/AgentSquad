@@ -15,6 +15,14 @@ use crate::ui::{cli_help, empty_list_hint, list_table};
 use crate::updater::{install_update, is_newer, latest_tag_result};
 use crate::{completion, config, envvault, knowledge, ledger, refs, skills, tools, updater};
 
+pub(crate) fn parse_update_args(args: &[String]) -> Result<bool> {
+    match args {
+        [] => Ok(false),
+        [flag] if flag == "--check" => Ok(true),
+        _ => bail!("Usage: squad update [--check]"),
+    }
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     if matches!(
         args.first().map(String::as_str),
@@ -32,13 +40,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     // Needs no config, so a broken config.toml must not block updating.
     if args.first().map(String::as_str) == Some("update") {
+        let check_only = parse_update_args(&args[1..])?;
         if cfg!(debug_assertions) {
             bail!("Debug builds never self-update; install a release build first");
         }
         if !updater::SUPPORTED {
             bail!("Releases are built for Windows and macOS only; update from source here");
         }
-        let check_only = args.get(1).map(String::as_str) == Some("--check");
         let current = env!("CARGO_PKG_VERSION");
         let tag = latest_tag_result()?;
         if !is_newer(current, &tag) {

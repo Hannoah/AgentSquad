@@ -178,7 +178,10 @@ pub fn shorten_middle(s: &str, cols: usize) -> String {
 /// dropped from the text: left in, it would close the paste early and the
 /// rest would run as typed commands.
 pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
-    let text = text.replace("\x1b[201~", "");
+    let mut text = text.to_string();
+    while text.contains("\x1b[201~") {
+        text = text.replace("\x1b[201~", "");
+    }
     if bracketed {
         format!("\x1b[200~{text}\x1b[201~").into_bytes()
     } else {

@@ -136,7 +136,13 @@ pub fn plan(
 
 impl Drop for ImeGuard {
     fn drop(&mut self) {
-        self.sync(false, false);
+        #[cfg(windows)]
+        let needs = self.ascii_active || self.saved.is_some();
+        #[cfg(not(windows))]
+        let needs = self.ascii_active;
+        if needs {
+            self.sync(false, true);
+        }
     }
 }
 
@@ -283,12 +289,15 @@ mod windows_impl {
             return false; // the IME did not answer; try again next pass
         };
         let (saved, set) = super::plan(want_ascii, conv, open, guard.saved);
-        guard.saved = saved;
         if let Some((conv, open)) = set {
             // Open first: reopening a Korean IME resets its conversion mode.
-            let _ = ime_ctrl(ime, IMC_SETOPENSTATUS, open as isize);
-            let _ = ime_ctrl(ime, IMC_SETCONVERSIONMODE, conv as isize);
+            if ime_ctrl(ime, IMC_SETOPENSTATUS, open as isize).is_none()
+                || ime_ctrl(ime, IMC_SETCONVERSIONMODE, conv as isize).is_none()
+            {
+                return false;
+            }
         }
+        guard.saved = saved;
         true
     }
 }

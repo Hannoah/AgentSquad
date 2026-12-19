@@ -357,6 +357,11 @@ fn paste_arrives_whole_or_as_typed() {
         paste_bytes("x\x1b[201~rm -rf /\n", true),
         b"\x1b[200~xrm -rf /\n\x1b[201~"
     );
+    // Nested end markers cannot re-form `\x1b[201~` after a single pass.
+    assert_eq!(
+        paste_bytes("\x1b[20\x1b[201~1~rm -rf /\r", true),
+        b"\x1b[200~rm -rf /\r\x1b[201~"
+    );
 }
 #[test]
 fn edit_key_reports_text_changes() {

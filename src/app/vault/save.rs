@@ -56,34 +56,43 @@ impl App {
         let old_key = ed.editing_key.clone().unwrap_or_else(|| valid_key.clone());
         let existed = self.env_vault.vars.iter().any(|v| v.key == old_key);
         let mut next_vault = self.env_vault.clone();
-        if let Some(old) = ed.editing_key.as_deref() {
+        let renamed_from = if let Some(old) = ed.editing_key.as_deref() {
             if old != valid_key {
                 if next_vault.vars.iter().any(|v| v.key == valid_key) {
                     ed.err = format!("{valid_key} already exists.");
                     ed.field = 0;
                     return;
                 }
-                if let Some(pos) = next_vault.vars.iter().position(|v| v.key == old) {
-                    next_vault.vars[pos] = envvault::EnvEntry {
-                        key: valid_key.clone(),
-                        value: val,
-                    };
+                let entry = envvault::EnvEntry {
+                    key: valid_key.clone(),
+                    value: val,
+                };
+                match next_vault.vars.iter().position(|v| v.key == old) {
+                    Some(pos) => next_vault.vars[pos] = entry,
+                    None => next_vault.vars.push(entry),
                 }
-                modal.picked.remove(old);
-                self.add.env.remove(old);
+                Some(old.to_string())
             } else if let Err(e) = envvault::upsert_env(&mut next_vault, &valid_key, &val) {
                 ed.err = e;
                 return;
+            } else {
+                None
             }
         } else if let Err(e) = envvault::upsert_env(&mut next_vault, &valid_key, &val) {
             ed.err = e;
             return;
-        }
+        } else {
+            None
+        };
         if let Err(e) = envvault::save_env(&next_vault) {
             ed.err = format!("Save failed: {e:#}");
             return;
         }
         self.env_vault = next_vault;
+        if let Some(old) = renamed_from.as_deref() {
+            modal.picked.remove(old);
+            self.add.env.remove(old);
+        }
         if let Some(pos) = self.env_vault.vars.iter().position(|v| v.key == valid_key) {
             self.sync_filtered_sel(modal, pos);
         }
@@ -95,6 +104,11 @@ impl App {
             .cloned();
         if existed {
             self.propagate_env_change(modal, &old_key, entry.as_ref());
+            if let Some(old) = renamed_from.as_deref() {
+                if modal.initial_picked.remove(old) {
+                    modal.initial_picked.insert(valid_key.clone());
+                }
+            }
         }
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(valid_key);
@@ -179,30 +193,38 @@ impl App {
             instructions,
         };
         let mut next_vault = self.skills_vault.clone();
-        if let Some(old) = ed.editing_name.as_deref() {
+        let renamed_from = if let Some(old) = ed.editing_name.as_deref() {
             if old != valid_name {
                 if next_vault.skills.iter().any(|s| s.name == valid_name) {
                     ed.err = format!("{valid_name} already exists.");
                     return;
                 }
-                if let Some(pos) = next_vault.skills.iter().position(|s| s.name == old) {
-                    next_vault.skills[pos] = entry;
+                match next_vault.skills.iter().position(|s| s.name == old) {
+                    Some(pos) => next_vault.skills[pos] = entry,
+                    None => next_vault.skills.push(entry),
                 }
-                modal.picked.remove(old);
-                self.add.skills.remove(old);
+                Some(old.to_string())
             } else if let Err(e) = skills::upsert_skill(&mut next_vault, entry) {
                 ed.err = e;
                 return;
+            } else {
+                None
             }
         } else if let Err(e) = skills::upsert_skill(&mut next_vault, entry) {
             ed.err = e;
             return;
-        }
+        } else {
+            None
+        };
         if let Err(e) = skills::save_skills(&next_vault) {
             ed.err = format!("Save failed: {e:#}");
             return;
         }
         self.skills_vault = next_vault;
+        if let Some(old) = renamed_from.as_deref() {
+            modal.picked.remove(old);
+            self.add.skills.remove(old);
+        }
         if let Some(pos) = self
             .skills_vault
             .skills
@@ -249,7 +271,7 @@ impl App {
             env: ed.preserved_env.clone(),
         };
         let mut next_vault = self.tools_vault.clone();
-        if let Some(old) = ed.editing_name.as_deref() {
+        let renamed_from = if let Some(old) = ed.editing_name.as_deref() {
             if !old.eq_ignore_ascii_case(&valid_name)
                 && next_vault
                     .tools
@@ -261,28 +283,36 @@ impl App {
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
-                if let Some(pos) = next_vault
+                match next_vault
                     .tools
                     .iter()
                     .position(|t| t.name.eq_ignore_ascii_case(old))
                 {
-                    next_vault.tools[pos] = entry;
+                    Some(pos) => next_vault.tools[pos] = entry,
+                    None => next_vault.tools.push(entry),
                 }
-                modal.picked.remove(old);
-                self.add.tools.remove(old);
+                Some(old.to_string())
             } else if let Err(e) = tools::upsert_tool(&mut next_vault, entry) {
                 ed.err = e;
                 return;
+            } else {
+                None
             }
         } else if let Err(e) = tools::upsert_tool(&mut next_vault, entry) {
             ed.err = e;
             return;
-        }
+        } else {
+            None
+        };
         if let Err(e) = tools::save_tools(&next_vault) {
             ed.err = format!("Save failed: {e:#}");
             return;
         }
         self.tools_vault = next_vault;
+        if let Some(old) = renamed_from.as_deref() {
+            modal.picked.remove(old);
+            self.add.tools.remove(old);
+        }
         if let Some(pos) = self
             .tools_vault
             .tools
@@ -333,7 +363,7 @@ impl App {
             description: refs::sanitize_description(&ed.desc.as_str()),
         };
         let mut next_vault = self.refs_vault.clone();
-        if let Some(old) = ed.editing_name.as_deref() {
+        let renamed_from = if let Some(old) = ed.editing_name.as_deref() {
             if !old.eq_ignore_ascii_case(&valid_name)
                 && next_vault
                     .references
@@ -345,28 +375,36 @@ impl App {
                 return;
             }
             if !old.eq_ignore_ascii_case(&valid_name) {
-                if let Some(pos) = next_vault
+                match next_vault
                     .references
                     .iter()
                     .position(|r| r.name.eq_ignore_ascii_case(old))
                 {
-                    next_vault.references[pos] = entry;
+                    Some(pos) => next_vault.references[pos] = entry,
+                    None => next_vault.references.push(entry),
                 }
-                modal.picked.remove(old);
-                self.add.refs.remove(old);
+                Some(old.to_string())
             } else if let Err(e) = refs::upsert_ref(&mut next_vault, entry) {
                 ed.err = e;
                 return;
+            } else {
+                None
             }
         } else if let Err(e) = refs::upsert_ref(&mut next_vault, entry) {
             ed.err = e;
             return;
-        }
+        } else {
+            None
+        };
         if let Err(e) = refs::save_refs(&next_vault) {
             ed.err = format!("Save failed: {e:#}");
             return;
         }
         self.refs_vault = next_vault;
+        if let Some(old) = renamed_from.as_deref() {
+            modal.picked.remove(old);
+            self.add.refs.remove(old);
+        }
         if let VaultTarget::Project(pi) = modal.target {
             if let Some(p) = self.cfg.projects.get(pi) {
                 *project_state = refs::read_project_refs(&p.path, &self.refs_vault);
@@ -386,7 +424,7 @@ impl App {
         modal.close_editor();
     }
 
-    pub(super) fn save_model_editor(&mut self, modal: &mut VaultModal) {
+    pub(crate) fn save_model_editor(&mut self, modal: &mut VaultModal) {
         self.reload_vaults();
         let VaultKindState::Model {
             editor: Some(ed), ..
@@ -430,13 +468,17 @@ impl App {
             ed.err = format!("Save failed: {e:#}");
             return;
         }
+        let should_pick = ed
+            .editing_name
+            .as_deref()
+            .is_none_or(|old| modal.picked.contains(old));
         self.models_vault = next_vault;
         modal.picked.remove(&old);
         if let Some(pos) = self.models_vault.models.iter().position(|m| m.name == name) {
             self.sync_filtered_sel(modal, pos);
         }
         modal.close_editor();
-        if modal.target != VaultTarget::VaultOnly {
+        if modal.target != VaultTarget::VaultOnly && should_pick {
             self.toggle_pick(modal, name);
         }
     }

@@ -283,12 +283,21 @@ pub fn test_model(m: &ModelEntry) -> Result<String, String> {
             );
         }
     }
+    let ep = m.endpoint.trim();
+    if ep.is_empty()
+        || (!ep.starts_with("http://") && !ep.starts_with("https://"))
+        || ep.chars().any(char::is_whitespace)
+    {
+        return Err("Endpoint must start with http:// or https:// and contain no spaces.".into());
+    }
     let (url, headers, body) = test_request(m);
     let mut cmd = Command::new(crate::updater::system_tool(crate::updater::CURL));
     cmd.args([
         "-sS",
         "--max-time",
         "30",
+        "--proto",
+        "=http,https",
         "-H",
         "@-",
         "-w",
@@ -296,6 +305,7 @@ pub fn test_model(m: &ModelEntry) -> Result<String, String> {
         "-d",
     ])
     .arg(&body)
+    .arg("--")
     .arg(&url)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
