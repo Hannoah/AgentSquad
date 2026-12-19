@@ -128,12 +128,16 @@ impl App {
         // The selected agent's plan windows: Claude from its status line,
         // Codex/Copilot/Muse from what `poll_other_limits` read.
         let sel_stem = sel_pi.and_then(|pi| self.agent_stem(pi));
-        let is_claude_sel = sel_pi.is_some_and(|pi| {
-            self.sessions
-                .get(pi)
-                .and_then(|o| o.as_ref())
-                .is_some_and(|s| s.claude_usage.is_some())
-        }) || sel_stem.as_deref() == Some("claude");
+        let sel_other = crate::usage::OTHER_AGENTS
+            .iter()
+            .find(|(s, _)| sel_stem.as_deref() == Some(*s));
+        let is_claude_sel = sel_other.is_none()
+            && (sel_pi.is_some_and(|pi| {
+                self.sessions
+                    .get(pi)
+                    .and_then(|o| o.as_ref())
+                    .is_some_and(|s| s.claude_usage.is_some())
+            }) || sel_stem.as_deref() == Some("claude"));
         let (plan_title, wins): (&str, crate::usage::Windows) = if is_claude_sel {
             let (five, seven) = self
                 .plan_limits
@@ -145,9 +149,7 @@ impl App {
                 .collect();
             ("Claude", w)
         } else {
-            crate::usage::OTHER_AGENTS
-                .iter()
-                .find(|(s, _)| sel_stem.as_deref() == Some(*s))
+            sel_other
                 .and_then(|(s, title)| {
                     let w = self.other_limits.get(*s)?.iter().copied();
                     Some((

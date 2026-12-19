@@ -692,14 +692,26 @@ pub(crate) fn newest_plan_limits<'a>(
 const OTHER_LIMITS_EVERY: Duration = Duration::from_secs(120);
 
 impl App {
-    /// Lower-case program stem of a project's command: `claude`, `codex`...
+    /// Lower-case program stem of a project's command, or of the foreground
+    /// program running inside a bare shell (`claude`, `codex`, `agy`...).
     pub(crate) fn agent_stem(&self, pi: usize) -> Option<String> {
-        let c = self.cfg.projects.get(pi)?.command.first()?;
+        let p = self.cfg.projects.get(pi)?;
+        if is_bare_shell(&p.command) {
+            if let Some(fg) = self
+                .sessions
+                .get(pi)
+                .and_then(|o| o.as_ref())
+                .and_then(|s| s.fg_name.as_deref())
+            {
+                return Some(crate::config::program_stem(fg).to_ascii_lowercase());
+            }
+        }
+        let c = p.command.first()?;
         Some(crate::config::program_stem(c).to_ascii_lowercase())
     }
 
     /// Take finished limit reads; start new ones every `OTHER_LIMITS_EVERY`
-    /// for the other agents that have a running session.
+    /// per agent that has a running session (newly seen agents poll right away).
     fn poll_other_limits(&mut self) {
         while let Ok((agent, wins)) = self.other_limits_rx.try_recv() {
             self.other_limits_inflight.remove(&agent);
@@ -711,12 +723,6 @@ impl App {
                 self.dirty = true;
             }
         }
-        if self
-            .other_limits_at
-            .is_some_and(|t| t.elapsed() < OTHER_LIMITS_EVERY)
-        {
-            return;
-        }
         let mut agents: Vec<String> = (0..self.sessions.len())
             .filter(|&pi| matches!(self.sessions.get(pi), Some(Some(s)) if s.status.is_running()))
             .filter_map(|pi| self.agent_stem(pi))
@@ -725,14 +731,17 @@ impl App {
             .collect();
         agents.sort();
         agents.dedup();
-        if agents.is_empty() {
-            return; // read as soon as one starts
-        }
-        self.other_limits_at = Some(Instant::now());
         for agent in agents {
-            if !self.other_limits_inflight.insert(agent.clone()) {
+            if self.other_limits_inflight.contains(&agent)
+                || self
+                    .other_limits_at
+                    .get(&agent)
+                    .is_some_and(|t| t.elapsed() < OTHER_LIMITS_EVERY)
+            {
                 continue;
             }
+            self.other_limits_at.insert(agent.clone(), Instant::now());
+            self.other_limits_inflight.insert(agent.clone());
             let tx = self.other_limits_tx.clone();
             std::thread::spawn(move || {
                 let w = crate::usage::other_limits(&agent);
@@ -814,7 +823,7 @@ pub(crate) struct App {
     pub(crate) other_limits_rx: mpsc::Receiver<(String, Option<crate::usage::Windows>)>,
     pub(crate) other_limits_tx: mpsc::Sender<(String, Option<crate::usage::Windows>)>,
     pub(crate) other_limits_inflight: std::collections::HashSet<String>,
-    pub(crate) other_limits_at: Option<Instant>,
+    pub(crate) other_limits_at: HashMap<String, Instant>,
     /// Branch checked out per project folder (read from `.git/HEAD`), and
     /// when it was last read.
     pub(crate) branches: HashMap<std::path::PathBuf, Option<String>>,
@@ -1022,7 +1031,7 @@ impl App {
             other_limits_rx,
             other_limits_tx,
             other_limits_inflight: std::collections::HashSet::new(),
-            other_limits_at: None,
+            other_limits_at: HashMap::new(),
             branches: HashMap::new(),
             branches_at: None,
             attention_sort: false,

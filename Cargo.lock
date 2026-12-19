@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agentsquad"
-version = "0.15.76"
+version = "0.15.77"
 dependencies = [
  "anyhow",
  "crossterm",

@@ -2492,3 +2492,72 @@ fn editing_unpicked_same_provider_model_keeps_active_model() {
         let _ = fs::remove_dir_all(p);
     }
 }
+
+#[test]
+fn bare_shell_uses_fg_agent_for_stem_and_overrides_stale_claude_usage() {
+    let dir = scratch_dir("shell-fg-usage");
+    let mut p = proj("dev", dir.to_str().unwrap(), &[]);
+    p.command = shell();
+    let mut app = App::new(
+        Config {
+            projects: vec![p],
+            ..Default::default()
+        },
+        None,
+    );
+    let mut s = Session::spawn(&app.cfg.projects[0], 24, 80).unwrap();
+    use std::time::SystemTime;
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let lim = crate::usage::Limit {
+        used_pct: 55.0,
+        resets_at: Some(now + 3600),
+    };
+    s.claude_usage = Some((
+        crate::usage::AgentUsage {
+            five_hour: Some(lim),
+            ..Default::default()
+        },
+        SystemTime::now(),
+    ));
+    s.fg_name = Some("agy".into());
+    app.sessions[0] = Some(s);
+    app.plan_limits = Some(crate::app::PlanLimits {
+        at: SystemTime::now(),
+        five_hour: Some(lim),
+        seven_day: None,
+    });
+    app.other_limits.insert("agy".into(), vec![("5h", lim)]);
+
+    assert_eq!(app.agent_stem(0).as_deref(), Some("agy"));
+    let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("agy"), "{text}");
+    assert!(!text.contains("Claude"), "{text}");
+
+    // When `agy` exits back to the bare shell, stem returns to shell and stale Claude usage resumes.
+    app.sessions[0].as_mut().unwrap().fg_name = None;
+    let shell_stem =
+        crate::config::program_stem(&app.cfg.projects[0].command[0]).to_ascii_lowercase();
+    assert_eq!(app.agent_stem(0).as_deref(), Some(shell_stem.as_str()));
+    term.draw(|f| app.draw(f)).unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("Claude"), "{text}");
+    drop(app);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.77 | 기본 셸(`/bin/zsh` 등) 안에서 실행한 agy·codex·copilot·muse·gemini도 포그라운드 프로세스(`fg_name`)로 인식해 상태바 사용량을 표시하고, 새로 실행된 에이전트는 120초 대기 없이 즉시 조회 | 태그 `v0.15.77` 참고 |
 | v0.15.76 | 전체 코드 감사 수정: 워크트리 머지백 인덱스 재매핑·자동 재시작 카운터·부팅 직후 Instant 패닉·붙여넣기/curl 보안 강화·스레드 안전 atomic 쓰기·모노레포 git/exclude·원격 편집 이름 보존·스크롤 동기화·.env 파싱·macOS RAM/클립보드·Unix kill_refusal·History 캐시·Vault/CLI/Skills/Tools/Refs/Updater/릴리스 워크플로 안정화 | 태그 `v0.15.76` 참고 |
 | v0.15.75 | 리뷰 지적 3건 수정: UTF-8 아닌 AGENTS.md·settings.local.json·git exclude를 읽기 실패 시 덮어쓰지 않음, Management vault 저장·삭제 직전 디스크 재로드로 CLI·다른 창 변경 보존, `.env`의 `$` 포함 값을 작은따옴표로 기록(dotenv-expand 확장 방지) | 태그 `v0.15.75` 참고 |
 | v0.15.74 | 입력 유실(비동기 stdin 큐 무제한화), 렌더 캐시 gen 충돌, REPORTS.md 동시쓰기 경합, PTY EOF 조기 판정 수정 | 태그 `v0.15.74` 참고 |
