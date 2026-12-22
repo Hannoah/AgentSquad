@@ -255,3 +255,16 @@ Claude and GPT models\tFive Hour Limit Remaining\t40%\t2026-12-02T05:00:00Z\n";
     );
     assert!(parse_agy_usage("Fetching...\n", now).is_none());
 }
+
+#[test]
+fn a_failing_status_line_runs_only_once() {
+    let dir = std::env::temp_dir().join(format!("squad-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(
+        crate::usage::run_own("echo x>>runs && exit 1", "", &dir),
+        None
+    );
+    let runs = std::fs::read_to_string(dir.join("runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

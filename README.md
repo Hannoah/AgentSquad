@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.78 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.79 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.78
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.79
 ```
 
 To install elsewhere:
@@ -173,7 +173,7 @@ case-insensitively by `remove` and `start`.
 | `O` | LLM models: register a model, endpoint and token (`models.toml`, private like `env.toml`) under a provider (`anthropic`, `openai`, `gemini`; `Space` on Provider toggles) and pick one per provider for the selected project. Enter writes it into the project's `.env` as that provider's variables (`ANTHROPIC_MODEL`/`ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN`, `OPENAI_MODEL`/`OPENAI_BASE_URL`/`OPENAI_API_KEY`, `GEMINI_MODEL`/`GOOGLE_GEMINI_BASE_URL`/`GEMINI_API_KEY`); sessions started in the project get them in their environment, since agent CLIs do not read `.env` |
 | `V` | Servers: register a remote machine once by name and ssh address (`user@host` or an ssh alias; `servers.toml`). The Add/Edit form then has a Server row above Path (`←`/`→`/`Space` steps through `local` and the servers); with a server picked, Path is the folder on that server and the project opens there over ssh |
 | `L` | Shared Lessons: browse `memory/` next to `config.toml` (the path is the popup title). One lesson per file, readable by every agent; `README.md` there holds the rules for promoting a lesson from a project's `.squad/` (must: generality, non-obviousness, verified, actionability, self-containedness, plus an always-on safety rule; should: atomicity, freshness (review dates, merging, retiring wrong lessons into `retired/`), provenance) and is never overwritten. A Claude Code agent gets the index (titles only, never bodies) when its session starts, codex and agy are told by a marked block squad keeps in their global instructions (`$CODEX_HOME/AGENTS.md`, `~/.gemini/AGENTS.md`; only when that agent is installed, nothing else in the file is touched) to run `squad lessons` at the start of a task, any agent can run `squad lessons [<word>]` to look them up, `b` (brief) points the agent at this folder, and whenever an agent finishes a task with files changed since its last SITREP it is sent back once to file one with a `Promote:` verdict (the lesson file it filed here, or none): Claude Code through its Stop hook, other agents (codex, agy, ...) by squad typing the same reminder (into a bare shell only while an agent CLI started there holds the foreground) |
-| `:` | Command palette: type a few words of any action (`split`, `worktree merge`, `env`) or its key, `↑`/`↓` to pick, `Enter` runs it exactly as its key would, `Esc` closes |
+| `:` | Command palette: type a few words of any action (`zoom`, `worktree merge`, `env`) or its key, `↑`/`↓` to pick, `Enter` runs it exactly as its key would, `Esc` closes |
 | `t` | Attention sort: list agents waiting for you (`?`) first, then failed, then finished but unseen, then running, then stopped. Rows move only when one of those changes (working and idle share a place), the list is flat while it is on (no command tree), and the sidebar title shows `⇅!`. `t` again restores the usual order |
 | `m` | Message: type a line and send it to the selected session (starts it if stopped) |
 | `W` | Worktree agent: type a branch name (new or existing) and squad makes a git worktree for it beside the repository (`<repo>-<branch>`, slashes become dashes), copies `.env` into it, and registers a new project there with the selected project's command and commander (`<name>-<branch>`). Parallel agents on one repository then never edit the same checkout. Removing that project (`d`) also removes the worktree, unless it has uncommitted or untracked changes; the branch always stays, and the agent's `.squad/` history is kept in the main checkout's `.squad/archive/<name>/` |
@@ -355,15 +355,15 @@ agent's help. Each time an agent finishes a task (or stops to ask you something,
 or its session ends mid-task) squad files one entry: when it ended, how long it
 took, the folder and command, the files changed and the commits made during the
 task (from git), and the last lines on the agent's screen. Tasks shorter than
-5 seconds are skipped as typing, not work. Press `h` to read them.
+2 seconds are skipped, and so are those under 10 seconds with no prompt sent
+(typing, not work). Press `h` to read them.
 
-Entries are markdown files named `<UTC time>-auto.md` in the project's
-`.squad/log/`, next to any SITREPs the agent files, so an agent that reads the
+Entries are collected in one markdown file per day, `<YYYYMMDD>-auto.md`, in
+the project's `.squad/log/`, next to any SITREPs the agent files, so an agent that reads the
 log at the start of its next session sees what was done before it. They include
 what was on the screen, so treat them like terminal scrollback. Outside a git
 repository the entry has no file or commit lists, only the screen. Services are
-not recorded. Squad keeps the newest 200 of its own entries per project and
-deletes older ones; SITREPs an agent wrote are never deleted.
+not recorded. Squad never deletes these files or an agent's SITREPs.
 
 ## Operations log (automatic for agents)
 

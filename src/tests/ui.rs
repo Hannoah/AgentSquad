@@ -1054,3 +1054,10 @@ fn wrap_text_lines_wraps_long_and_cjk_lines() {
     let wrapped = crate::app::wrap_text_lines("abcdef\n\n한글테스트", 4);
     assert_eq!(wrapped, vec!["abcd", "ef", "", "한글", "테스", "트"]);
 }
+
+#[test]
+fn wrap_text_lines_breaks_between_words() {
+    let wrap = crate::app::wrap_text_lines;
+    assert_eq!(wrap("one two three", 8), vec!["one two ", "three"]);
+    assert_eq!(wrap("    abcdef", 8), vec!["    abcd", "ef"]);
+}

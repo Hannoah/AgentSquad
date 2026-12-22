@@ -118,7 +118,8 @@ impl App {
                 Some(i)
             }
         };
-        let focused_pi = (self.mode == Mode::Focus)
+        // Focus and Send both act on the selected project.
+        let target_pi = matches!(self.mode, Mode::Focus | Mode::Send)
             .then(|| self.order.get(self.selected).copied())
             .flatten();
         let prev_sel_pi = self.order.get(self.selected).copied();
@@ -181,8 +182,9 @@ impl App {
             .and_then(remap)
             .and_then(|target| self.order.iter().position(|&x| x == target))
             .unwrap_or_else(|| self.selected.min(self.order.len().saturating_sub(1)));
-        if focused_pi == Some(pi) {
+        if target_pi == Some(pi) {
             self.mode = Mode::Manager;
+            self.send_buf.clear();
         }
         Some(gone)
     }

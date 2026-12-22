@@ -276,6 +276,17 @@ pub fn own_status_command(cwd: &Path) -> Option<String> {
 
 /// Run the person's status line command with the same input; its output
 /// becomes the line. `None` when it cannot run.
+fn shell_works(shell: &str, flag: &str) -> bool {
+    let mut cmd = Command::new(shell);
+    cmd.args([flag, "exit 0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd.status().is_ok_and(|s| s.success())
+}
+
 pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
     let shells: &[(&str, &str)] = if cfg!(windows) {
         // Claude Code runs commands under Git Bash when it is there.
@@ -301,10 +312,14 @@ pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
         let Ok(out) = child.wait_with_output() else {
             continue;
         };
-        if !out.status.success() {
-            continue;
+        if out.status.success() {
+            return Some(String::from_utf8_lossy(&out.stdout).into_owned());
         }
-        return Some(String::from_utf8_lossy(&out.stdout).into_owned());
+        // Try the next shell only when this one cannot run anything (WSL's
+        // bash with no distro): a command that failed must not run twice.
+        if shell_works(shell, flag) {
+            break;
+        }
     }
     None
 }

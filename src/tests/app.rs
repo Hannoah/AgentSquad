@@ -2399,6 +2399,13 @@ fn remove_slot_and_remap_updates_overlays_and_clears_reports_to() {
     let gs = app.gsearch.as_ref().unwrap();
     assert_eq!(gs.hits, vec![GHit { pi: 1, count: 3 }]);
     assert_eq!(gs.sel, 0);
+    // Typing a message to a project that goes away: nothing gets sent.
+    app.mode = Mode::Send;
+    app.send_buf.set("for the removed one");
+    app.selected = 0;
+    app.remove_slot_and_remap(app.order[0]);
+    assert!(app.mode == Mode::Manager);
+    assert_eq!(app.send_buf.as_str(), "");
     let _ = fs::remove_dir_all(&dir);
 }
 

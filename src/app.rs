@@ -2454,8 +2454,14 @@ pub(crate) fn wrap_text_lines(text: &str, wrap_w: u16) -> Vec<String> {
         for ch in line.chars() {
             let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
             if cur_w > 0 && cur_w + cw > w {
-                out.push(std::mem::take(&mut cur));
-                cur_w = 0;
+                // Carry the unfinished word down, unless it fills the line.
+                let word_start = (ch != ' ')
+                    .then(|| cur.rfind(' '))
+                    .flatten()
+                    .filter(|&i| !cur[..i].trim().is_empty());
+                let rest = word_start.map_or_else(String::new, |i| cur.split_off(i + 1));
+                out.push(std::mem::replace(&mut cur, rest));
+                cur_w = width(&cur);
             }
             cur.push(ch);
             cur_w += cw;
