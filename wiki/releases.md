@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.78 | TOML 파싱에 실패하는 vault/설정 파일은 저장 시 덮어쓰지 않고 오류 표시(기존 항목 전부 삭제되던 문제), SSH 원격 프로젝트의 명령 인자를 POSIX 작은따옴표로 인용(원격 셸의 $·;·따옴표 해석 방지) | 태그 `v0.15.78` 참고 |
 | v0.15.77 | 기본 셸(`/bin/zsh` 등) 안에서 실행한 agy·codex·copilot·muse·gemini도 포그라운드 프로세스(`fg_name`)로 인식해 상태바 사용량을 표시하고, 새로 실행된 에이전트는 120초 대기 없이 즉시 조회 | 태그 `v0.15.77` 참고 |
 | v0.15.76 | 전체 코드 감사 수정: 워크트리 머지백 인덱스 재매핑·자동 재시작 카운터·부팅 직후 Instant 패닉·붙여넣기/curl 보안 강화·스레드 안전 atomic 쓰기·모노레포 git/exclude·원격 편집 이름 보존·스크롤 동기화·.env 파싱·macOS RAM/클립보드·Unix kill_refusal·History 캐시·Vault/CLI/Skills/Tools/Refs/Updater/릴리스 워크플로 안정화 | 태그 `v0.15.76` 참고 |
 | v0.15.75 | 리뷰 지적 3건 수정: UTF-8 아닌 AGENTS.md·settings.local.json·git exclude를 읽기 실패 시 덮어쓰지 않음, Management vault 저장·삭제 직전 디스크 재로드로 CLI·다른 창 변경 보존, `.env`의 `$` 포함 값을 작은따옴표로 기록(dotenv-expand 확장 방지) | 태그 `v0.15.75` 참고 |

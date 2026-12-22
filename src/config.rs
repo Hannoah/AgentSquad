@@ -704,7 +704,11 @@ pub fn remote_command(host: &str, dir: &str, command: &[String]) -> Vec<String> 
     let run = if is_bare_shell(command) {
         "exec \"$SHELL\" -l".to_string()
     } else {
-        join_command(command)
+        command
+            .iter()
+            .map(|w| sh_word(w))
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     let dir = dir.trim();
     if dir.is_empty() {
@@ -721,10 +725,24 @@ pub fn remote_command(host: &str, dir: &str, command: &[String]) -> Vec<String> 
     let quoted = if rest.is_empty() {
         String::new()
     } else {
-        format!("'{}'", rest.replace('\'', r"'\''"))
+        sh_quote(rest)
     };
     out.push(format!("cd {home}{quoted} && {run}"));
     out
+}
+/// `s` as one literal word for a POSIX shell.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+/// A command argument for the remote shell: quoted unless plainly safe, with
+/// a leading `~/` left for the shell to expand.
+fn sh_word(w: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./=:,@%+".contains(c);
+    match w.strip_prefix("~/") {
+        Some(rest) if !rest.is_empty() => format!("~/{}", sh_word(rest)),
+        _ if !w.is_empty() && w.chars().all(plain) => w.to_string(),
+        _ => sh_quote(w),
+    }
 }
 /// Default name for a remote folder: its last part, or the host for the
 /// login folder.
@@ -1206,8 +1224,18 @@ pub fn load_toml_or_default<T: serde::de::DeserializeOwned + Default>(p: &Path) 
     toml::from_str(&text).with_context(|| format!("Cannot parse {}", p.display()))
 }
 
-/// Serialize `val` as pretty TOML and persist atomically to `p`.
-pub fn save_toml_to<T: Serialize>(val: &T, p: &Path, private: bool) -> Result<()> {
+/// Serialize `val` as pretty TOML and persist atomically to `p`. A file that
+/// is there but does not load is left alone: whoever read it got an empty
+/// default, and saving that would erase every entry in it.
+pub fn save_toml_to<T>(val: &T, p: &Path, private: bool) -> Result<()>
+where
+    T: Serialize + serde::de::DeserializeOwned + Default,
+{
+    if load_toml_or_default::<T>(p).is_err() {
+        // Not the parser's message: it quotes the line, which may hold a secret.
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        anyhow::bail!("{name} is not valid TOML, so it was not overwritten. Fix the file first.");
+    }
     let text = toml::to_string_pretty(val)?;
     atomic_write_bytes(p, text.as_bytes(), private)
 }

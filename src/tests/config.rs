@@ -1285,3 +1285,33 @@ fn test_model_rejects_control_chars_and_unsafe_gemini_model() {
     };
     assert!(test_model(&bad_gemini).is_err());
 }
+
+#[test]
+fn remote_command_keeps_each_argument_literal() {
+    let cmd: Vec<String> = [
+        "bash",
+        "-c",
+        r#"echo "$HOME"; ls"#,
+        "a;b",
+        "it's",
+        "~/my dir",
+        "",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(
+        remote_command("vm", "", &cmd).last().unwrap(),
+        r#"bash -c 'echo "$HOME"; ls' 'a;b' 'it'\''s' ~/'my dir' ''"#
+    );
+}
+
+#[test]
+fn saving_over_an_unparsable_file_is_refused() {
+    let file = scratch_dir("broken-vault").join("env.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let broken = "[[vars]]\nkey = \"KEEP\"\nvalue = \"oops\n";
+    std::fs::write(&file, broken).unwrap();
+    let empty = crate::envvault::EnvVault::default();
+    assert!(crate::envvault::save_env_to(&empty, &file).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
