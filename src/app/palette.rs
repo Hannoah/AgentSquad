@@ -115,6 +115,7 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("Lessons", KeyCode::Char('L'), "L", "Vault"),
     item("LLM models", KeyCode::Char('O'), "O", "Vault"),
     item("Servers (ssh)", KeyCode::Char('V'), "V", "Vault"),
+    item("Claude settings (JSON)", KeyCode::Char('C'), "C", "Vault"),
     item("Install found update", KeyCode::Char('U'), "U", "System"),
     item(
         "Notifications (warnings/errors)",

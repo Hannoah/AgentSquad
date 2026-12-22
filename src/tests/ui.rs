@@ -711,9 +711,9 @@ fn context_menu_offers_start_for_stopped() {
     let running = context_menu_items(true);
     let keys = |items: &[(char, &str)]| items.iter().map(|(k, _)| *k).collect::<String>();
     // Session first, then configuration, then history/organizing, remove last.
-    assert_eq!(keys(&running), "omrseOEKTRhuWd");
+    assert_eq!(keys(&running), "omrseOCEKTRhuWd");
     let stopped = context_menu_items(false);
-    assert_eq!(keys(&stopped), "oeOEKTRhuWd");
+    assert_eq!(keys(&stopped), "oeOCEKTRhuWd");
     assert!(stopped[0].1.contains("Start"));
     assert!(!stopped
         .iter()
@@ -724,8 +724,8 @@ fn context_menu_offers_start_for_stopped() {
     );
     // Services get the auto-restart toggle just before Remove; agents never.
     let svc_running = context_menu_items_for(true, Kind::Service, false);
-    assert_eq!(keys(&svc_running), "omrseOEKTRhuWAd");
-    assert_eq!(svc_running[13], ('A', "Enable auto-restart"));
+    assert_eq!(keys(&svc_running), "omrseOCEKTRhuWAd");
+    assert_eq!(svc_running[14], ('A', "Enable auto-restart"));
     let svc_on = context_menu_items_for(false, Kind::Service, true);
     assert!(svc_on.contains(&('A', "Disable auto-restart")));
     assert_eq!(

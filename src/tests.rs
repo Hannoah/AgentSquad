@@ -20,6 +20,7 @@ use crate::ui::*;
 use crate::updater::*;
 
 mod app;
+mod claude_settings;
 mod completion;
 mod config;
 mod envvault;

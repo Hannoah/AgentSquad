@@ -710,16 +710,16 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     app.context_sel = 0;
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(
-        app.context_sel, 10,
+        app.context_sel, 11,
         "Up wraps to last stopped menu item (Remove project)"
     );
     app.on_key(key(KeyCode::Char('j')), 24, 54);
     assert_eq!(app.context_sel, 0, "j wraps back to first item");
-    // Item index 7 on stopped menu is History.
-    for _ in 0..7 {
+    // Item index 8 on stopped menu is History.
+    for _ in 0..8 {
         app.on_key(key(KeyCode::Down), 24, 54);
     }
-    assert_eq!(app.context_sel, 7);
+    assert_eq!(app.context_sel, 8);
     app.on_key(key(KeyCode::Enter), 24, 54);
     assert!(app.context_menu.is_none());
     assert!(
@@ -1074,10 +1074,14 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!(app.mgmt_sel, Some(6));
     app.on_key(key(KeyCode::Down), 24, 54); // Servers
     assert_eq!(app.mgmt_sel, Some(7));
+    app.on_key(key(KeyCode::Down), 24, 54); // Claude settings
+    assert_eq!(app.mgmt_sel, Some(8));
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
     app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(7), "Up from the top reaches Servers");
+    assert_eq!(app.mgmt_sel, Some(8), "Up from the top reaches settings");
+    app.on_key(key(KeyCode::Up), 24, 54);
+    assert_eq!(app.mgmt_sel, Some(7), "Up reaches Servers");
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(app.mgmt_sel, Some(6), "Up reaches LLM models");
     app.on_key(key(KeyCode::Up), 24, 54);
@@ -2549,7 +2553,7 @@ fn bare_shell_uses_fg_agent_for_stem_and_overrides_stale_claude_usage() {
         .map(|c| c.symbol())
         .collect();
     assert!(text.contains("agy"), "{text}");
-    assert!(!text.contains("Claude"), "{text}");
+    assert!(!text.contains("Claude 5h"), "{text}");
 
     // When `agy` exits back to the bare shell, stem returns to shell and stale Claude usage resumes.
     app.sessions[0].as_mut().unwrap().fg_name = None;
@@ -2564,7 +2568,7 @@ fn bare_shell_uses_fg_agent_for_stem_and_overrides_stale_claude_usage() {
         .iter()
         .map(|c| c.symbol())
         .collect();
-    assert!(text.contains("Claude"), "{text}");
+    assert!(text.contains("Claude 5h"), "{text}");
     drop(app);
     let _ = fs::remove_dir_all(&dir);
 }

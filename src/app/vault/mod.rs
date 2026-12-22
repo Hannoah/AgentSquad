@@ -1,4 +1,4 @@
-//! Shared Vault modals (`Env`, `Skills`, `Tools`, `References`, `Models`, `Servers`) and project sync UI.
+//! Shared Vault modals (`Env`, `Skills`, `Tools`, `References`, `Models`, `Servers`, `Settings`) and project sync UI.
 
 use super::*;
 
@@ -187,6 +187,12 @@ pub(crate) enum VaultKindState {
     },
     /// Registered servers: the env editor's key is the name, value the address.
     Server { editor: Option<EnvEditor> },
+    /// Claude Code setting blocks: the env editor's key is the name, value the
+    /// JSON. `initial_picked` holds the blocks set in the project right now.
+    Setting {
+        reveal: bool,
+        editor: Option<EnvEditor>,
+    },
 }
 
 /// Unified Shared Vault & project-sync popup (`Env`, `Skills`, `Tools`, `References`).
@@ -242,6 +248,10 @@ impl VaultModal {
         matches!(self.kind, VaultKindState::Server { .. })
     }
 
+    pub(crate) fn is_setting(&self) -> bool {
+        matches!(self.kind, VaultKindState::Setting { .. })
+    }
+
     pub(crate) fn has_editor(&self) -> bool {
         match &self.kind {
             VaultKindState::Env { editor, .. } => editor.is_some(),
@@ -250,6 +260,7 @@ impl VaultModal {
             VaultKindState::Ref { editor, .. } => editor.is_some(),
             VaultKindState::Model { editor, .. } => editor.is_some(),
             VaultKindState::Server { editor } => editor.is_some(),
+            VaultKindState::Setting { editor, .. } => editor.is_some(),
         }
     }
 
@@ -264,6 +275,7 @@ impl VaultModal {
             VaultKindState::Ref { editor, .. } => editor.is_some(),
             VaultKindState::Model { editor, .. } => editor.as_ref().is_some_and(|e| e.field != 0),
             VaultKindState::Server { editor } => editor.is_some(),
+            VaultKindState::Setting { editor, .. } => editor.is_some(),
         }
     }
 
@@ -275,6 +287,12 @@ impl VaultModal {
             VaultKindState::Ref { editor, .. } => *editor = Some(RefEditor::blank()),
             VaultKindState::Model { editor, .. } => *editor = Some(ModelEditor::blank()),
             VaultKindState::Server { editor } => *editor = Some(EnvEditor::blank()),
+            VaultKindState::Setting { editor, .. } => {
+                // Start on the JSON: a blank name splits it into its blocks.
+                let mut ed = EnvEditor::blank();
+                ed.field = 1;
+                *editor = Some(ed);
+            }
         }
     }
 
@@ -286,6 +304,7 @@ impl VaultModal {
             VaultKindState::Ref { editor, .. } => *editor = None,
             VaultKindState::Model { editor, .. } => *editor = None,
             VaultKindState::Server { editor } => *editor = None,
+            VaultKindState::Setting { editor, .. } => *editor = None,
         }
     }
 
@@ -295,7 +314,10 @@ impl VaultModal {
             VaultKindState::Env {
                 editor: Some(ed), ..
             }
-            | VaultKindState::Server { editor: Some(ed) } => {
+            | VaultKindState::Server { editor: Some(ed) }
+            | VaultKindState::Setting {
+                editor: Some(ed), ..
+            } => {
                 let input = if ed.field == 0 {
                     &mut ed.key
                 } else {
@@ -373,7 +395,7 @@ impl VaultModal {
             VaultKindState::Tool { .. } => 7,
             VaultKindState::Ref { .. } => 6,
             VaultKindState::Model { .. } => 8,
-            VaultKindState::Server { .. } => 5,
+            VaultKindState::Server { .. } | VaultKindState::Setting { .. } => 5,
         }
     }
 
@@ -385,6 +407,7 @@ impl VaultModal {
             VaultKindState::Ref { .. } => 'R',
             VaultKindState::Model { .. } => 'O',
             VaultKindState::Server { .. } => 'V',
+            VaultKindState::Setting { .. } => 'C',
         }
     }
 
@@ -396,6 +419,7 @@ impl VaultModal {
             VaultKindState::Ref { .. } => "reference",
             VaultKindState::Model { .. } => "model",
             VaultKindState::Server { .. } => "server",
+            VaultKindState::Setting { .. } => "setting",
         }
     }
 
@@ -407,6 +431,7 @@ impl VaultModal {
             VaultKindState::Ref { .. } => "reference",
             VaultKindState::Model { .. } => "model",
             VaultKindState::Server { .. } => "server",
+            VaultKindState::Setting { .. } => "setting",
         }
     }
 
@@ -418,6 +443,7 @@ impl VaultModal {
             VaultKindState::Ref { .. } => "sync refs",
             VaultKindState::Model { .. } => "write .env",
             VaultKindState::Server { .. } => "",
+            VaultKindState::Setting { .. } => "write local",
         }
     }
 
@@ -441,6 +467,9 @@ impl VaultModal {
             VaultKindState::Server { .. } => {
                 "  No servers registered yet. Press a to add a name and user@host."
             }
+            VaultKindState::Setting { .. } => {
+                "  No Claude settings yet. Press a to paste JSON or load a file."
+            }
         }
     }
 
@@ -461,6 +490,9 @@ impl VaultModal {
             }
             VaultKindState::Server { .. } => {
                 "Address as ssh takes it: user@host or an ssh alias; pick it in the Add form"
+            }
+            VaultKindState::Setting { .. } => {
+                "Blank Name saves each top-level key as its own block (permissions, hooks...)"
             }
         }
     }

@@ -32,6 +32,9 @@ impl App {
         if let Ok(fresh) = servers_path().and_then(|p| envvault::load_env_from(&p)) {
             self.servers_vault = fresh;
         }
+        if let Ok(fresh) = claude_settings::load_settings() {
+            self.settings_vault = fresh;
+        }
     }
 
     pub(super) fn save_env_editor(&mut self, modal: &mut VaultModal) {
@@ -540,6 +543,105 @@ impl App {
         }
     }
 
+    /// Save the typed block, or every block of a pasted settings file when the
+    /// name is blank. An edited block follows into the projects that hold it.
+    pub(super) fn save_setting_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
+        let dir = self.target_dir(modal.target);
+        let VaultKindState::Setting {
+            editor: Some(ed), ..
+        } = &mut modal.kind
+        else {
+            return;
+        };
+        let editing = ed.editing_key.clone();
+        if editing.is_some() && ed.key.as_str().trim().is_empty() {
+            ed.err = "Name cannot be empty.".into();
+            ed.field = 0;
+            return;
+        }
+        let entries = match claude_settings::entries_from_input(
+            &ed.key.as_str(),
+            &ed.value.as_str(),
+            dir.as_deref(),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                ed.err = e;
+                return;
+            }
+        };
+        let prev = self.settings_vault.clone();
+        if let Some(dup) = entries.iter().find(|e| {
+            editing.as_deref() != Some(e.name.as_str())
+                && prev.settings.iter().any(|s| s.name == e.name)
+        }) {
+            ed.err = format!("{} already exists; type another Name.", dup.name);
+            ed.field = 0;
+            return;
+        }
+        let mut next = prev.clone();
+        let old = editing
+            .as_ref()
+            .and_then(|n| next.settings.iter().position(|s| s.name == *n));
+        match old {
+            Some(pos) => next.settings[pos] = entries[0].clone(),
+            None => next.settings.extend(entries.iter().cloned()),
+        }
+        if let Err(e) = claude_settings::save_settings(&next) {
+            ed.err = format!("Save failed: {e:#}");
+            return;
+        }
+        self.settings_vault = next;
+        modal.close_editor();
+        if let Some(pos) = old {
+            let dirs = self.cfg.projects.iter().map(|p| p.path.as_path());
+            let (changed, errors) =
+                claude_settings::propagate_setting(dirs, &prev, &prev.settings[pos], &entries[0]);
+            if !errors.is_empty() {
+                self.message = (
+                    format!("Block saved, but not updated in {}", errors.join("; ")),
+                    Notice::Error,
+                );
+            } else if changed > 0 {
+                self.message = (
+                    format!(
+                        "Updated {} in {changed} project(s) holding it",
+                        entries[0].name
+                    ),
+                    Notice::Info,
+                );
+            }
+        }
+        if let Some(name) = &editing {
+            if modal.initial_picked.remove(name) {
+                modal.initial_picked.insert(entries[0].name.clone());
+            }
+            if modal.picked.remove(name) {
+                modal.picked.insert(entries[0].name.clone());
+            }
+        } else if modal.target != VaultTarget::VaultOnly && entries.len() == 1 {
+            modal.picked.insert(entries[0].name.clone());
+        }
+        // What the project holds now is ticked; the other blocks of a split
+        // file wait for a pick.
+        if let Some(dir) = dir {
+            let now = claude_settings::applied_names(&self.settings_vault, &dir);
+            modal
+                .picked
+                .extend(now.difference(&modal.initial_picked).cloned());
+            modal.initial_picked = now;
+        }
+        if let Some(pos) = self
+            .settings_vault
+            .settings
+            .iter()
+            .position(|s| s.name == entries[0].name)
+        {
+            self.sync_filtered_sel(modal, pos);
+        }
+    }
+
     /// A server's address changed: its projects open at the new one.
     /// Running sessions keep their connection until restarted.
     fn rehost_projects(&mut self, old_addr: &str, name: &str) {
@@ -618,7 +720,9 @@ impl App {
                     VaultKindState::Skill { .. } => self.add.skills = picked,
                     VaultKindState::Tool { .. } => self.add.tools = picked,
                     VaultKindState::Ref { .. } => self.add.refs = picked,
-                    VaultKindState::Model { .. } | VaultKindState::Server { .. } => {}
+                    VaultKindState::Model { .. }
+                    | VaultKindState::Server { .. }
+                    | VaultKindState::Setting { .. } => {}
                 }
                 false
             }
@@ -739,6 +843,29 @@ impl App {
                         }
                     }
                     VaultKindState::Server { .. } => false,
+                    VaultKindState::Setting { .. } => {
+                        match claude_settings::sync_project_settings(
+                            &project_path,
+                            &self.settings_vault,
+                            &modal.picked,
+                            &modal.initial_picked,
+                        ) {
+                            Ok((0, 0)) => false,
+                            Ok((added, removed)) => {
+                                self.message = (
+                                    format!(
+                                        "Updated {project_name}/.claude/settings.local.json (+{added} added, -{removed} removed); restart its session to use them"
+                                    ),
+                                    Notice::Info,
+                                );
+                                false
+                            }
+                            Err(e) => {
+                                self.message = (format!("Settings failed: {e:#}"), Notice::Error);
+                                true
+                            }
+                        }
+                    }
                 }
             }
         }

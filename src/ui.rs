@@ -132,7 +132,8 @@ pub fn help_lines() -> Vec<&'static str> {
         "W, J       new worktree agent / merge worktree back",
         "Vaults & Management",
         "E/K/T/R    env / skills / tools / references",
-        "O, V, M, L  LLM models / servers / memory monitor / lessons",
+        "O, V, C    LLM models / servers / Claude settings",
+        "M, L       memory monitor / lessons",
         "Search & Views",
         "/, F/Ctrl+F  filter (text, is:waiting…) / find in session",
         "F3/⇧F3, G  step find matches / find in all sessions",
@@ -540,7 +541,7 @@ pub fn context_menu_items_for(
 fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
     // Grouped top to bottom: run the session, configure the project,
     // look back and organize, then the destructive remove last. Keys match
-    // the manager's where it has one (m, r, s, e, h, u, d, E/K/T/R/O).
+    // the manager's where it has one (m, r, s, e, h, u, d, E/K/T/R/O/C).
     let mut items = if running {
         vec![
             ('o', "Focus terminal"),
@@ -554,6 +555,7 @@ fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
     items.extend([
         ('e', "Edit project…"),
         ('O', "LLM model…"),
+        ('C', "Claude settings…"),
         ('E', "Environment variables…"),
         ('K', "Skills…"),
         ('T', "Tools…"),

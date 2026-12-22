@@ -145,7 +145,7 @@ pub(super) struct MgmtItem {
     pub(super) row_id: usize,
 }
 
-pub(super) const MGMT_ITEMS: [MgmtItem; 8] = [
+pub(super) const MGMT_ITEMS: [MgmtItem; 9] = [
     MgmtItem {
         idx: 0,
         label: "Memory monitor",
@@ -193,6 +193,12 @@ pub(super) const MGMT_ITEMS: [MgmtItem; 8] = [
         label: "Servers",
         key: "V",
         row_id: SERVERS_ROW,
+    },
+    MgmtItem {
+        idx: 8,
+        label: "Claude settings",
+        key: "C",
+        row_id: SETTINGS_ROW,
     },
 ];
 

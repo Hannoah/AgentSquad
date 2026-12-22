@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use crate::claude_settings::{self, SettingVault};
 use crate::config::*;
 use crate::envvault::{self, EnvVault};
 use crate::history;
@@ -307,6 +308,8 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(2);
 /// Longest one pass spends on queued input before it draws again. A paste on
 /// Windows arrives as one key event per character.
 const EVENT_BUDGET: Duration = Duration::from_millis(8);
+/// A key this soon after the one before it was pasted, not typed.
+const PASTE_GAP: Duration = Duration::from_millis(40);
 /// A session start that finished on its worker: the project's name and how it went.
 type Started = (String, Result<Session>);
 
@@ -870,6 +873,8 @@ pub(crate) struct App {
     pub(crate) models_vault: ModelVault,
     /// Registered servers (`V`): name -> ssh address.
     pub(crate) servers_vault: EnvVault,
+    /// Claude Code setting blocks (`C`).
+    pub(crate) settings_vault: SettingVault,
     pub(crate) vault_modal: Option<VaultModal>,
     /// Projects whose session is starting on a worker, each with the keys
     /// typed at it meanwhile (sent once the session is up).
@@ -904,7 +909,8 @@ pub(crate) struct App {
     pub(crate) show_notifications: bool,
     /// Arrow keys past the last project land on the Management rows:
     /// `0` = Memory monitor, `1` = Environment Variable, `2` = Skills, `3` = Tools,
-    /// `4` = References, `5` = Lessons, `6` = LLM models, `7` = Servers.
+    /// `4` = References, `5` = Lessons, `6` = LLM models, `7` = Servers,
+    /// `8` = Claude settings.
     pub(crate) mgmt_sel: Option<usize>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,
@@ -938,6 +944,7 @@ impl App {
         let refs_vault = refs::load_refs().unwrap_or_default();
         let models_vault = models::load_models().unwrap_or_default();
         let servers_vault = load_servers();
+        let settings_vault = claude_settings::load_settings().unwrap_or_default();
         let selected = start_selection(
             &cfg.projects,
             &order,
@@ -1059,6 +1066,7 @@ impl App {
             tools_vault,
             refs_vault,
             models_vault,
+            settings_vault,
             servers_vault,
             vault_modal: None,
             starting: HashMap::new(),
@@ -2524,6 +2532,7 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
     let mut title = String::new();
     let mut area = terminal.size()?;
     let mut need_size = false;
+    let mut last_key: Option<Instant> = None;
     loop {
         if need_size {
             area = terminal.size()?;
@@ -2573,7 +2582,20 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
                 }
                 Event::Paste(data) => app.on_paste(data),
                 Event::Mouse(m) => app.on_mouse(m, area, rows, cols),
-                Event::Key(k) if k.kind != KeyEventKind::Release => app.on_key(k, rows, cols),
+                Event::Key(k) if k.kind != KeyEventKind::Release => {
+                    // Windows pastes key by key: in a vault form a pasted line
+                    // end or tab is white space, as in `paste_into_editor`,
+                    // not "save" or "next field".
+                    // ponytail: told apart by timing; an Enter typed within
+                    // 40 ms of another key is dropped and needs a second press.
+                    let pasted = matches!(k.code, KeyCode::Enter | KeyCode::Tab)
+                        && last_key.is_some_and(|t| t.elapsed() < PASTE_GAP)
+                        && app.vault_modal.as_ref().is_some_and(VaultModal::has_editor);
+                    if !pasted {
+                        app.on_key(k, rows, cols);
+                    }
+                    last_key = Some(Instant::now());
+                }
                 _ => {}
             }
             if app.quit || batch.elapsed() >= EVENT_BUDGET || !event::poll(Duration::ZERO)? {

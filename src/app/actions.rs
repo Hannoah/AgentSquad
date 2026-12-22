@@ -852,7 +852,7 @@ impl App {
     }
 
     /// Open Management row `m`: `0` Memory monitor, `1` Environment Variable, `2` Skills,
-    /// `3` Tools, `4` References, `5` Lessons, `6` LLM models, `7` Servers (scoped to the selected project, or vault-only when none exist).
+    /// `3` Tools, `4` References, `5` Lessons, `6` LLM models, `7` Servers, `8` Claude settings (scoped to the selected project, or vault-only when none exist).
     pub(super) fn open_mgmt(&mut self, m: usize) {
         self.mode = Mode::Manager;
         let target = self.selected_vault_target();
@@ -865,6 +865,7 @@ impl App {
             5 => self.open_lessons(),
             6 => self.open_model_modal(target),
             7 => self.open_server_modal(),
+            8 => self.open_setting_modal(target),
             _ => {}
         }
     }
@@ -1132,6 +1133,7 @@ impl App {
             's' if running => self.confirm_stop = Some(pi),
             'e' => self.open_edit(),
             'O' => self.open_model_modal(target),
+            'C' => self.open_setting_modal(target),
             'E' => self.open_env_modal(target),
             'K' => self.open_skill_modal(target),
             'T' => self.open_tool_modal(target),

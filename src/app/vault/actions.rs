@@ -147,6 +147,36 @@ impl App {
         ));
     }
 
+    /// `C`: Claude Code setting blocks, picked per project into its
+    /// `.claude/settings.local.json`.
+    pub(crate) fn open_setting_modal(&mut self, target: VaultTarget) {
+        if let Ok(fresh) = claude_settings::load_settings() {
+            self.settings_vault = fresh;
+        }
+        // Like models, blocks are picked per project, not in the add form.
+        let target = if target == VaultTarget::AddForm {
+            VaultTarget::VaultOnly
+        } else {
+            target
+        };
+        let picked = self
+            .target_dir(target)
+            .map(|dir| claude_settings::applied_names(&self.settings_vault, &dir))
+            .unwrap_or_default();
+        let mut modal = VaultModal::new(
+            target,
+            picked,
+            VaultKindState::Setting {
+                reveal: false,
+                editor: None,
+            },
+        );
+        if self.settings_vault.settings.is_empty() {
+            modal.open_blank_editor();
+        }
+        self.vault_modal = Some(modal);
+    }
+
     /// Space/click on a row. A model replaces any other picked model of its
     /// provider: a project's `.env` holds one per provider.
     pub(super) fn toggle_pick(&self, modal: &mut VaultModal, name: String) {
@@ -175,6 +205,7 @@ impl App {
             VaultKindState::Ref { .. } => self.refs_vault.references.len(),
             VaultKindState::Model { .. } => self.models_vault.models.len(),
             VaultKindState::Server { .. } => self.servers_vault.vars.len(),
+            VaultKindState::Setting { .. } => self.settings_vault.settings.len(),
         }
     }
 
@@ -194,6 +225,11 @@ impl App {
             VaultKindState::Server { .. } => {
                 self.servers_vault.vars.get(idx).map(|e| e.key.clone())
             }
+            VaultKindState::Setting { .. } => self
+                .settings_vault
+                .settings
+                .get(idx)
+                .map(|e| e.name.clone()),
         }
     }
 
@@ -254,13 +290,14 @@ impl App {
         } else {
             modal.target
         };
-        match dest % 6 {
+        match dest % 7 {
             0 => self.open_env_modal(target),
             1 => self.open_skill_modal(target),
             2 => self.open_tool_modal(target),
             3 => self.open_ref_modal(target),
             4 => self.open_model_modal(target),
-            _ => self.open_server_modal(),
+            5 => self.open_server_modal(),
+            _ => self.open_setting_modal(target),
         }
         true
     }
@@ -269,7 +306,7 @@ impl App {
         let count = if modal.target == VaultTarget::AddForm {
             4
         } else {
-            6
+            7
         };
         let cur = match &modal.kind {
             VaultKindState::Env { .. } => 0,
@@ -278,6 +315,7 @@ impl App {
             VaultKindState::Ref { .. } => 3,
             VaultKindState::Model { .. } => 4,
             VaultKindState::Server { .. } => 5,
+            VaultKindState::Setting { .. } => 6,
         };
         let next = if forward {
             (cur + 1) % count
@@ -345,6 +383,7 @@ impl App {
                     ("R:Refs", 3),
                     ("O:Models", 4),
                     ("V:Srv", 5),
+                    ("C:Settings", 6),
                 ]
             };
             let mut x = inner.x + 1;
@@ -465,8 +504,8 @@ impl App {
             }
             KeyCode::Esc => return false,
             KeyCode::Char(c) if c == modal.close_hotkey() => return false,
-            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'R' | 'O' | 'V'))
-                if !(modal.target == VaultTarget::AddForm && matches!(c, 'O' | 'V')) =>
+            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'R' | 'O' | 'V' | 'C'))
+                if !(modal.target == VaultTarget::AddForm && matches!(c, 'O' | 'V' | 'C')) =>
             {
                 let dest = match c {
                     'E' => 0,
@@ -474,7 +513,8 @@ impl App {
                     'T' => 2,
                     'R' => 3,
                     'O' => 4,
-                    _ => 5,
+                    'V' => 5,
+                    _ => 6,
                 };
                 let owned = std::mem::replace(
                     modal,
@@ -547,8 +587,9 @@ impl App {
                 }
             }
             KeyCode::Char('v') => {
-                if let VaultKindState::Env { reveal, .. } | VaultKindState::Model { reveal, .. } =
-                    &mut modal.kind
+                if let VaultKindState::Env { reveal, .. }
+                | VaultKindState::Model { reveal, .. }
+                | VaultKindState::Setting { reveal, .. } = &mut modal.kind
                 {
                     *reveal = !*reveal;
                 }
@@ -679,6 +720,20 @@ impl App {
                     Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
                 }
             }
+            // ponytail: projects keep the deleted block's settings, like models;
+            // untick it there first to take them out.
+            VaultKindState::Setting { .. } => {
+                let mut next = self.settings_vault.clone();
+                next.settings.retain(|s| s.name != target_name);
+                match claude_settings::save_settings(&next) {
+                    Ok(()) => {
+                        self.settings_vault = next;
+                        modal.picked.remove(target_name);
+                        modal.initial_picked.remove(target_name);
+                    }
+                    Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
+                }
+            }
         }
         let vis_len = self.vault_filtered_indices(modal).len();
         modal.sel = modal.sel.min(vis_len.saturating_sub(1));
@@ -797,6 +852,18 @@ impl App {
                     *editor = Some(ed);
                 }
             }
+            VaultKindState::Setting { editor, .. } => {
+                if let Some(entry) = self.settings_vault.settings.get(sel_idx) {
+                    let mut ed = EnvEditor::blank();
+                    ed.key.set(&entry.name);
+                    // The file may have been edited by hand over several lines.
+                    let json = entry.block().map(|b| claude_settings::one_line(&b));
+                    ed.value.set(json.as_ref().unwrap_or(&entry.json));
+                    ed.field = 1;
+                    ed.editing_key = Some(entry.name.clone());
+                    *editor = Some(ed);
+                }
+            }
         }
     }
 
@@ -813,6 +880,7 @@ impl App {
                 VaultKindState::Ref { .. } => self.save_ref_editor(modal),
                 VaultKindState::Model { .. } => self.save_model_editor(modal),
                 VaultKindState::Server { .. } => self.save_server_editor(modal),
+                VaultKindState::Setting { .. } => self.save_setting_editor(modal),
             }
             return;
         }
@@ -820,7 +888,10 @@ impl App {
             VaultKindState::Env {
                 editor: Some(ed), ..
             }
-            | VaultKindState::Server { editor: Some(ed) } => match k.code {
+            | VaultKindState::Server { editor: Some(ed) }
+            | VaultKindState::Setting {
+                editor: Some(ed), ..
+            } => match k.code {
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
                     ed.field = 1 - ed.field;
                 }

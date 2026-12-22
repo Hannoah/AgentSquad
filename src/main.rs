@@ -1,4 +1,5 @@
 pub mod app;
+pub mod claude_settings;
 pub mod cli;
 pub mod completion;
 pub mod config;

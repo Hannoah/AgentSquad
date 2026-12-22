@@ -666,7 +666,7 @@ fn resolve_git_file_exclude(project: &Path, dot_git: &Path) -> Option<PathBuf> {
 }
 
 /// Is this hooks entry one squad wrote (`... squad... hook <sub>`)?
-fn is_squad_hook(entry: &crate::json::JsonValue) -> bool {
+pub(crate) fn is_squad_hook(entry: &crate::json::JsonValue) -> bool {
     let Some(crate::json::JsonValue::Array(hs)) = entry.get("hooks") else {
         return false;
     };

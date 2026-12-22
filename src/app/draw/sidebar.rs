@@ -269,6 +269,10 @@ impl App {
                 5 => self.history.as_ref().is_some_and(|h| h.kind == "Lessons"),
                 6 => self.vault_modal.as_ref().is_some_and(VaultModal::is_model),
                 7 => self.vault_modal.as_ref().is_some_and(VaultModal::is_server),
+                8 => self
+                    .vault_modal
+                    .as_ref()
+                    .is_some_and(VaultModal::is_setting),
                 _ => false,
             };
             if self.mgmt_sel == Some(item.idx) {

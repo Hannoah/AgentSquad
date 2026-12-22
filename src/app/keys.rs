@@ -717,7 +717,7 @@ impl App {
         if !matches!(k.code, KeyCode::Char(c) if c.is_ascii_digit()) {
             self.jump_buf.clear();
         }
-        const MGMT_LAST: usize = 7;
+        const MGMT_LAST: usize = 8;
         if let Some(m) = self.mgmt_sel {
             match k.code {
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('n') => {
@@ -831,6 +831,7 @@ impl App {
             KeyCode::Char('L') => self.open_lessons(),
             KeyCode::Char('O') => self.open_model_modal(self.selected_vault_target()),
             KeyCode::Char('V') => self.open_server_modal(),
+            KeyCode::Char('C') => self.open_setting_modal(self.selected_vault_target()),
             KeyCode::Char('e') if !self.order.is_empty() => self.open_edit(),
             KeyCode::Char('A') if !self.order.is_empty() => {
                 let pi = self.order[self.selected];
