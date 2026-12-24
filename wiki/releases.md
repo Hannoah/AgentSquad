@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.82 | 의존성 갱신(anyhow 1.0.105, libc 0.2.192, serde 1.0.230, toml 1.2.3)과 GitHub Actions 갱신(install-action 2.91.5, SignPath 3.3, attest-build-provenance 4.2.2), 붙여넣기 e2e 테스트의 대기 시간 수정. 시스템이 바쁠 때 실패한 사용자 statusline 명령이 cmd로 한 번 더 실행될 수 있던 문제 수정. v0.15.81은 macOS 러너를 배정받지 못해 GitHub Release가 없으며 그 변경은 이 버전에 모두 포함됨 | 태그 `v0.15.82` 참고 |
 | v0.15.81 | 프로젝트 편집 저장 시 프로젝트 고유의 .env 값과 도구 설정을 vault 값으로 덮어쓰지 않음(E·T에서 교체), 워크트리 제거(d·J) 때 gitignore된 파일을 메인 체크아웃의 .squad/archive/<이름>/ignored에 보관(target·node_modules 등 빌드 산출물 제외), 명령 인자 안의 큰따옴표 보존(인용 안에서 ""로 표기), REPORTS.md의 최신 SITREP에서 자동 기록 제외, Claude settings 블록 해제 시 프로젝트의 이전 값 복원, cargo-windows.ps1 툴체인 압축 해제를 tar로 변경 | 태그 `v0.15.81` 참고 |
 | v0.15.80 | Management에 Claude settings(C) 추가: Claude Code 설정 JSON을 블록 단위로 저장(claude_settings.toml)하고 프로젝트별로 골라 .claude/settings.local.json에 병합. JSON 붙여넣기 또는 설정 파일 경로 입력, Name을 비우면 최상위 키마다 블록으로 분리, 체크 해제 시 해당 값만 제거, 블록 편집 시 적용된 프로젝트에 반영. Windows에서 볼트 편집기에 여러 줄을 붙여넣을 때 탭과 줄바꿈이 칸 이동과 저장으로 동작하던 문제 수정 | 태그 `v0.15.80` 참고 |
 | v0.15.79 | 병합 중 입력하던 메시지가 옆 에이전트로 가던 문제, 히스토리 화면이 단어 중간에서 줄바꿈하던 문제, 실패한 사용자 statusline이 두 번 실행되던 문제 수정. README·wiki의 자동 작업 기록 설명을 실제 동작에 맞춤 | 태그 `v0.15.79` 참고 |

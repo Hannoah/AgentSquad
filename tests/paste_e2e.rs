@@ -57,7 +57,9 @@ fn a_pasted_settings_file_waits_for_enter() {
     let paste = format!(
         "{{\r\t\"model\": \"opus\",\r\t\"permissions\": {{\r\t\t\"allow\": [\r{rules}\t\t\t\"Read\"\r\t\t]\r\t}}\r}}\r\r"
     );
-    send(&paste, 1500);
+    // Long enough for a debug build to read it all: an Enter sent while it still
+    // reads counts as part of the paste.
+    send(&paste, 12_000);
     let early = vault.exists();
     send("\r", 700);
     let saved = fs::read_to_string(&vault).unwrap_or_default();

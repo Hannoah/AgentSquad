@@ -274,19 +274,11 @@ pub fn own_status_command(cwd: &Path) -> Option<String> {
     })
 }
 
-/// Run the person's status line command with the same input; its output
-/// becomes the line. `None` when it cannot run.
-fn shell_works(shell: &str, flag: &str) -> bool {
-    let mut cmd = Command::new(shell);
-    cmd.args([flag, "exit 0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
-    cmd.status().is_ok_and(|s| s.success())
-}
+/// What a POSIX shell says on stderr once it runs, ahead of the command.
+const SHELL_RAN: &str = "squad-shell-ran";
 
+/// Run the person's own status line `command`; its output becomes the line.
+/// `None` when it fails or cannot run.
 pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
     let shells: &[(&str, &str)] = if cfg!(windows) {
         // Claude Code runs commands under Git Bash when it is there.
@@ -296,11 +288,13 @@ pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
     };
     for (shell, flag) in shells {
         let mut cmd = Command::new(shell);
+        let marked = format!("echo {SHELL_RAN} >&2; {command}");
+        let command = if *flag == "-c" { &marked } else { command };
         cmd.args([flag, command])
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
         let Ok(mut child) = cmd.spawn() else {
@@ -317,7 +311,7 @@ pub fn run_own(command: &str, input: &str, cwd: &Path) -> Option<String> {
         }
         // Try the next shell only when this one cannot run anything (WSL's
         // bash with no distro): a command that failed must not run twice.
-        if shell_works(shell, flag) {
+        if String::from_utf8_lossy(&out.stderr).contains(SHELL_RAN) {
             break;
         }
     }
