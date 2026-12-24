@@ -697,7 +697,7 @@ impl App {
                 self.message = (
                     format!(
                         "Updated {name} skills (+{added} added, {updated} updated, -{removed} removed){}",
-                        crate::app::actions::kept_skills_note(&kept)
+                        crate::app::actions::kept_note(&kept, "K overwrites after asking")
                     ),
                     Notice::Info,
                 );

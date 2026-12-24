@@ -17,7 +17,9 @@ fn read(dir: &Path) -> String {
 
 #[test]
 fn setting_blocks_merge_and_come_out_without_touching_the_rest() {
+    let _guard = env_lock();
     let dir = scratch_dir("claude-settings");
+    env::set_var("AGENTSQUAD_CLAUDE_SETTINGS", dir.join("vault.toml"));
     crate::ledger::install_claude_settings(&dir).unwrap();
     let file = dir.join(".claude/settings.local.json");
     let mut root = json::parse(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -73,6 +75,61 @@ fn setting_blocks_merge_and_come_out_without_touching_the_rest() {
     fs::write(&file, "{ broken").unwrap();
     assert!(sync(&["a"], &[]).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "{ broken");
+    env::remove_var("AGENTSQUAD_CLAUDE_SETTINGS");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unticking_a_block_brings_back_what_the_project_had() {
+    let _guard = env_lock();
+    let dir = scratch_dir("claude-settings-restore");
+    env::set_var("AGENTSQUAD_CLAUDE_SETTINGS", dir.join("vault.toml"));
+    let file = dir.join(".claude/settings.local.json");
+    let mine = r#"{"permissions":{"allow":["Mine","Both"]},"model":"sonnet"}"#;
+    let write = |text: &str| {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+    };
+    let holds = |want: &str| {
+        let (a, b) = (
+            json::parse(&read(&dir)).unwrap(),
+            json::parse(want).unwrap(),
+        );
+        assert_eq!(a, b);
+    };
+    let mut vault = SettingVault {
+        settings: vec![
+            entry(
+                "a",
+                r#"{"model":"opus","permissions":{"allow":["Both","New"]}}"#,
+            ),
+            entry("b", r#"{"permissions":{"allow":["New"]}}"#),
+        ],
+    };
+    let sync = |v: &SettingVault, p: &[&str], b: &[&str]| {
+        sync_project_settings(&dir, v, &set(p), &set(b)).unwrap()
+    };
+    write(mine);
+    assert_eq!(sync(&vault, &["a"], &[]), (1, 0));
+    // A second block, ticked later, must not take the first one's values for
+    // the project's own; saving with no change keeps the record.
+    sync(&vault, &["a", "b"], &["a", "b"]);
+    sync(&vault, &["a", "b"], &["a", "b"]);
+    // Nor must an edit of the block.
+    let new = entry("a", r#"{"model":"haiku","permissions":{"allow":["Both"]}}"#);
+    let old = vault.settings[0].clone();
+    assert_eq!(propagate_setting([dir.as_path()], &vault, &old, &new).0, 1);
+    vault.settings[0] = new;
+    assert!(read(&dir).contains("haiku"));
+    sync(&vault, &[], &["a", "b"]);
+    holds(mine);
+
+    // A value changed by hand since then wins over the recorded one.
+    sync(&vault, &["a"], &[]);
+    write(r#"{"model":"mine","permissions":{"allow":["Mine","Both"]}}"#);
+    sync(&vault, &[], &["a"]);
+    assert!(read(&dir).contains(r#""model": "mine""#), "{}", read(&dir));
+    env::remove_var("AGENTSQUAD_CLAUDE_SETTINGS");
     let _ = fs::remove_dir_all(&dir);
 }
 

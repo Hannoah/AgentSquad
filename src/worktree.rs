@@ -177,8 +177,9 @@ pub fn linked_root(path: &Path) -> Option<PathBuf> {
 /// Remove the linked worktree holding `path`, for removed project `name`.
 /// A worktree with uncommitted or untracked changes stays (git refuses too):
 /// nobody's work is thrown away. The branch stays. The agent's `.squad/`
-/// (its work history, ignored by git so `worktree remove` would delete it) is
-/// first kept in the main checkout's `.squad/archive/<name>/`.
+/// (its work history) and the files git ignores (a local database, an edited
+/// `.env`), which `worktree remove` would delete without a word, are first kept
+/// in the main checkout's `.squad/archive/<name>/`.
 pub fn remove(path: &Path, name: &str) -> Result<PathBuf, String> {
     let root = linked_root(path).ok_or("Not a linked git worktree")?;
     let status = git(&root, &["status", "--porcelain", "-uall"])?;
@@ -192,7 +193,8 @@ pub fn remove(path: &Path, name: &str) -> Result<PathBuf, String> {
 
 fn remove_verified(path: &Path, root: &Path, main: &Path, name: &str) -> Result<PathBuf, String> {
     let ledger = path.join(crate::ledger::DIR);
-    if ledger.is_dir() {
+    let ignored = ignored_to_keep(root, main)?;
+    if ledger.is_dir() || !ignored.is_empty() {
         let archive = main.join(crate::ledger::DIR).join("archive");
         let safe: String = name
             .chars()
@@ -210,15 +212,89 @@ fn remove_verified(path: &Path, root: &Path, main: &Path, name: &str) -> Result<
             to = archive.join(format!("{safe}-{i}"));
             i += 1;
         }
-        copy_tree(&ledger, &to)
-            .map_err(|e| format!("cannot keep its history in {}: {e}", to.display()))?;
+        // Before the copy: ignored files may hold secrets.
         let _ = crate::ledger::exclude_from_git(main);
+        if ledger.is_dir() {
+            copy_tree(&ledger, &to)
+                .map_err(|e| format!("cannot keep its history in {}: {e}", to.display()))?;
+        }
+        for rel in &ignored {
+            let (from, dest) = (root.join(rel), to.join("ignored").join(rel));
+            let copied = if from.is_dir() {
+                copy_tree(&from, &dest)
+            } else {
+                dest.parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::copy(&from, &dest).map(drop))
+            };
+            copied.map_err(|e| format!("cannot keep its ignored {}: {e}", rel.display()))?;
+        }
     }
     let root_s = root.to_string_lossy().into_owned();
     // Checked above: the only untracked files are squad's own, which a
     // plain `worktree remove` would still refuse.
     git(main, &["worktree", "remove", "--force", "--", &root_s])?;
     Ok(root.to_path_buf())
+}
+
+/// Folders any build or install makes again; copying them would be gigabytes.
+const REGENERABLE: [&str; 12] = [
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".turbo",
+    ".gradle",
+    ".pytest_cache",
+    ".mypy_cache",
+];
+
+/// What git ignores in the worktree at `root` and would be lost with it,
+/// relative to it: not `REGENERABLE` folders, squad's own files, or files the
+/// main checkout holds unchanged. A folder ignored whole is one entry.
+fn ignored_to_keep(root: &Path, main: &Path) -> Result<Vec<PathBuf>, String> {
+    let out = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )?;
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter(|p| {
+            // Folders end in a slash, so what precedes the last one is folders.
+            let folders = p.rsplit_once('/').map_or("", |(d, _)| d);
+            !folders
+                .split('/')
+                .any(|c| c == crate::ledger::DIR || REGENERABLE.contains(&c))
+                && !p.ends_with(".claude/settings.local.json")
+        })
+        .map(PathBuf::from)
+        .filter(|rel| {
+            let (ours, theirs) = (root.join(rel), main.join(rel));
+            // A link holds nothing of its own (and `copy_tree` skips them).
+            let Ok(meta) = std::fs::symlink_metadata(&ours) else {
+                return true; // the copy says what is wrong
+            };
+            if meta.is_symlink() {
+                return false;
+            }
+            let same = meta.is_file()
+                && std::fs::metadata(&theirs).is_ok_and(|m| m.len() == meta.len())
+                && matches!((std::fs::read(&ours), std::fs::read(&theirs)), (Ok(a), Ok(b)) if a == b);
+            !same
+        })
+        .collect())
 }
 
 /// Does `git status --porcelain -uall` list nothing but files squad writes

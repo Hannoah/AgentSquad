@@ -10,7 +10,7 @@ use crate::json::{self, JsonValue};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env,
     path::{Path, PathBuf},
 };
@@ -69,6 +69,19 @@ pub fn load_settings() -> Result<SettingVault> {
 }
 pub fn save_settings(v: &SettingVault) -> Result<()> {
     save_toml_to(v, &settings_path()?, true)
+}
+
+/// What each project's own settings held where a block now applies (one line
+/// of JSON per project folder), so unticking the block puts it back.
+// ponytail: keyed by folder; a project moved while a block is applied gets
+// the block's values removed but its earlier ones not restored.
+#[derive(Default, Serialize, Deserialize)]
+struct Originals {
+    #[serde(default)]
+    projects: BTreeMap<String, String>,
+}
+fn originals_path() -> Result<PathBuf> {
+    Ok(settings_path()?.with_file_name("claude_settings_originals.toml"))
 }
 
 /// Pretty output holds newlines only between tokens (strings escape theirs).
@@ -221,6 +234,47 @@ fn subtract(root: &mut JsonValue, block: &JsonValue) {
     }
 }
 
+/// The part of `have` that merging `block` touches: values it replaces and
+/// list entries it repeats.
+fn overlap(have: &JsonValue, block: &JsonValue) -> JsonValue {
+    let mut out = Vec::new();
+    for (k, v) in block.as_object().unwrap_or_default() {
+        let Some(h) = have.get(k) else { continue };
+        let part = match (h, v) {
+            (JsonValue::Object(_), JsonValue::Object(_)) => overlap(h, v),
+            (JsonValue::Array(h), JsonValue::Array(v)) => JsonValue::Array(
+                h.iter()
+                    .filter(|x| v.iter().any(|y| same(x, y)))
+                    .cloned()
+                    .collect(),
+            ),
+            _ => h.clone(),
+        };
+        let empty = matches!(&part, JsonValue::Object(o) if o.is_empty())
+            || matches!(&part, JsonValue::Array(a) if a.is_empty());
+        if !empty {
+            out.push((k.clone(), part));
+        }
+    }
+    JsonValue::Object(out)
+}
+
+/// `merge`, except that a value already there wins.
+fn fill(into: &mut JsonValue, from: &JsonValue) {
+    match (into, from) {
+        (JsonValue::Object(have), JsonValue::Object(add)) => {
+            for (k, v) in add {
+                match have.iter_mut().find(|(hk, _)| hk == k) {
+                    Some((_, h)) => fill(h, v),
+                    None => have.push((k.clone(), v.clone())),
+                }
+            }
+        }
+        (into @ JsonValue::Array(_), JsonValue::Array(_)) => merge(into, from),
+        _ => {}
+    }
+}
+
 fn read_local(dir: &Path) -> Result<(PathBuf, JsonValue)> {
     if remote(dir).is_some() {
         bail!("Claude settings cannot be written to a project on a server");
@@ -257,15 +311,44 @@ fn applied<'a>(vault: &'a SettingVault, root: &JsonValue) -> Vec<&'a SettingEntr
         .collect()
 }
 
-/// Take `remove` out of the local settings, then merge `add` in, so a value
-/// both hold stays. Blocks that set one key differently write nothing.
-/// Returns whether the file changed.
-fn rewrite(dir: &Path, remove: &[&SettingEntry], add: &[&SettingEntry]) -> Result<bool> {
+/// Take `remove` out of the local settings (putting back what the project had
+/// there before), then merge `add` in, so a value both hold stays. `held` are
+/// the blocks the file holds now. Blocks that set one key differently write
+/// nothing. Returns whether the file changed.
+fn rewrite(
+    dir: &Path,
+    held: &[&SettingEntry],
+    remove: &[&SettingEntry],
+    add: &[&SettingEntry],
+) -> Result<bool> {
     let (file, old) = read_local(dir)?;
+    let originals_file = originals_path()?;
+    let mut originals: Originals = load_toml_or_default(&originals_file)?;
+    let key = dir.display().to_string();
+    let before = originals
+        .projects
+        .get(&key)
+        .and_then(|t| json::parse(t).ok())
+        .unwrap_or_else(JsonValue::empty_object);
+    let take_out = |root: &mut JsonValue, entries: &[&SettingEntry]| -> Result<()> {
+        let blocks = entries
+            .iter()
+            .map(|e| e.block())
+            .collect::<Result<Vec<_>>>()?;
+        for b in &blocks {
+            subtract(root, b);
+        }
+        for b in &blocks {
+            fill(root, &overlap(&before, b));
+        }
+        Ok(())
+    };
     let mut root = old.clone();
-    for e in remove {
-        subtract(&mut root, &e.block()?);
-    }
+    take_out(&mut root, remove)?;
+    // The project's settings without any block: what `add` lands on.
+    let mut own = old.clone();
+    take_out(&mut own, held)?;
+    drop_squad_status_line(&mut own);
     let blocks = add.iter().map(|e| e.block()).collect::<Result<Vec<_>>>()?;
     for b in &blocks {
         if b.get("statusLine").is_some() {
@@ -280,7 +363,19 @@ fn rewrite(dir: &Path, remove: &[&SettingEntry], add: &[&SettingEntry]) -> Resul
             add[i].name
         );
     }
-    if root == old {
+    let mut now = JsonValue::empty_object();
+    for b in &blocks {
+        fill(&mut now, &overlap(&own, b));
+    }
+    if now != before {
+        if now.as_object().is_none_or(<[_]>::is_empty) {
+            originals.projects.remove(&key);
+        } else {
+            originals.projects.insert(key, one_line(&now));
+        }
+        save_toml_to(&originals, &originals_file, true)?;
+    }
+    if same(&root, &old) {
         return Ok(false);
     }
     atomic_write_bytes(&file, root.to_pretty().as_bytes(), false)?;
@@ -289,8 +384,9 @@ fn rewrite(dir: &Path, remove: &[&SettingEntry], add: &[&SettingEntry]) -> Resul
 }
 
 /// Make the project hold the `picked` blocks: `before` (the ones it held when
-/// the modal opened) lose their values when unpicked; anything else in the
-/// file stays. Returns `(added, removed)` block counts.
+/// the modal opened) lose their values when unpicked, which brings back what
+/// the project had there before; anything else in the file stays. Returns
+/// `(added, removed)` block counts.
 pub fn sync_project_settings(
     dir: &Path,
     vault: &SettingVault,
@@ -302,7 +398,8 @@ pub fn sync_project_settings(
     };
     let remove = of(&|n| before.contains(n) && !picked.contains(n));
     let add = of(&|n| picked.contains(n));
-    if !rewrite(dir, &remove, &add)? {
+    let held = of(&|n| before.contains(n));
+    if !rewrite(dir, &held, &remove, &add)? {
         return Ok((0, 0));
     }
     let new = add.iter().filter(|e| !before.contains(&e.name)).count();
@@ -323,14 +420,14 @@ pub fn propagate_setting<'a>(
         let Ok((_, root)) = read_local(dir) else {
             continue;
         };
-        let mut keep = applied(vault, &root);
-        let held = keep.len();
+        let held = applied(vault, &root);
+        let mut keep = held.clone();
         keep.retain(|e| e.name != old.name);
-        if keep.len() == held {
+        if keep.len() == held.len() {
             continue;
         }
         keep.push(new);
-        match rewrite(dir, &[old], &keep) {
+        match rewrite(dir, &held, &[old], &keep) {
             Ok(true) => changed += 1,
             Ok(false) => {}
             Err(e) => errors.push(format!("{}: {e:#}", dir.display())),

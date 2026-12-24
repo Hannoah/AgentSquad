@@ -56,7 +56,14 @@ if (-not (Test-Path $Linker)) {
     }
   }
   Write-Host "Extracting MinGW toolchain..."
-  Expand-Archive -Path $TcZip -DestinationPath $ToolDir -Force
+  # Windows' own tar (bsdtar) reads zip files and takes seconds;
+  # Expand-Archive needs many minutes for these ~9300 files and has stopped
+  # partway through.
+  New-Item -ItemType Directory -Force -Path $ToolDir | Out-Null
+  & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $TcZip -C $ToolDir
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Linker)) {
+    throw "Could not extract the MinGW toolchain. Delete $ToolRoot and retry."
+  }
 }
 
 $dllImport = Join-Path $LibDir "libunwind.dll.a"

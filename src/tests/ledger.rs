@@ -114,6 +114,8 @@ fn finished_tasks_are_reported_to_the_commander_file() {
     std::fs::create_dir_all(dir.join(".squad").join("log")).unwrap();
     std::fs::write(dir.join(".squad/log/20261108T010000Z-soldier-old.md"), "x").unwrap();
     std::fs::write(dir.join(".squad/log/20261108T020000Z-soldier-new.md"), "x").unwrap();
+    // squad's own history is no SITREP, however new.
+    std::fs::write(dir.join(".squad/log/20261109-auto.md"), "x").unwrap();
     crate::ledger::report(&dir, &dir, "soldier", "platoon");
     crate::ledger::report(&dir, &dir, "soldier-2", "platoon");
     let text = std::fs::read_to_string(dir.join(".squad/REPORTS.md")).unwrap();

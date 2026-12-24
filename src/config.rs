@@ -371,14 +371,14 @@ pub fn persist_move(name: &str, path: &Path) -> Result<String> {
     save(&disk)?;
     Ok(new)
 }
-/// Inverse of `split_command`: quote the words that hold spaces (or are
-/// empty) so the line splits back into the same words.
+/// Inverse of `split_command`: quote the words that hold spaces or quotes (or
+/// are empty) so the line splits back into the same words.
 pub fn join_command(parts: &[String]) -> String {
     parts
         .iter()
         .map(|w| {
-            if w.is_empty() || w.contains(char::is_whitespace) {
-                format!("\"{w}\"")
+            if w.is_empty() || w.contains(|c: char| c.is_whitespace() || c == '"') {
+                format!("\"{}\"", w.replace('"', "\"\""))
             } else {
                 w.clone()
             }
@@ -396,13 +396,20 @@ pub fn plain_path(p: PathBuf) -> PathBuf {
     }
 }
 /// Split a command line on whitespace, keeping "double quoted" runs whole.
+/// Inside one, `""` is a literal quote (a backslash is not an escape: it ends
+/// many Windows folder paths).
 pub fn split_command(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
     let mut has = false;
-    for ch in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cur.push('"');
+            }
             '"' => {
                 quoted = !quoted;
                 has = true;

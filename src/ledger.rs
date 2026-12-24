@@ -682,12 +682,14 @@ pub(crate) fn is_squad_hook(entry: &crate::json::JsonValue) -> bool {
     })
 }
 
-/// Name of the newest SITREP in `project`'s log (names start with a UTC
-/// stamp, so the greatest name is the latest).
+/// Name of the newest SITREP an agent filed in `project`'s log, not squad's
+/// own `-auto.md` history (names start with a UTC stamp, so the greatest name
+/// is the latest).
 fn newest_sitrep(project: &Path) -> Option<String> {
     fs::read_dir(project.join(DIR).join("log"))
         .ok()?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| !crate::history::is_auto(n))
         .max()
 }
 

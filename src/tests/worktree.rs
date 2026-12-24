@@ -219,3 +219,35 @@ fn a_conflicting_merge_back_changes_nothing() {
     let _ = remove(&work, "x");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn ignored_files_outlive_the_worktree() {
+    let (base, repo, work) = repo_with_worktree("ignored");
+    std::fs::write(
+        repo.join(".git/info/exclude"),
+        "*.db\n.env\n/data/\ntarget/\nbuild\n.squad/\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join(".env"), "KEY=1").unwrap();
+    std::fs::write(repo.join("same.db"), "same").unwrap();
+    std::fs::write(work.join(".env"), "KEY=2").unwrap();
+    std::fs::write(work.join("same.db"), "same").unwrap();
+    std::fs::write(work.join("로컬.db"), "rows").unwrap();
+    std::fs::write(work.join("build"), "a file, not a folder").unwrap();
+    for (dir, file) in [("data/in", "x.bin"), ("target/debug", "big.o")] {
+        std::fs::create_dir_all(work.join(dir)).unwrap();
+        std::fs::write(work.join(dir).join(file), "x").unwrap();
+    }
+    remove(&work, "r-feat").unwrap();
+    assert!(!work.exists());
+    let kept = repo.join(".squad/archive/r-feat/ignored");
+    let read = |f: &str| std::fs::read_to_string(kept.join(f)).unwrap();
+    assert_eq!(read(".env"), "KEY=2");
+    assert_eq!(read("로컬.db"), "rows");
+    assert_eq!(read("data/in/x.bin"), "x");
+    assert!(kept.join("build").is_file());
+    assert!(!kept.join("target").exists(), "build output is not kept");
+    assert!(!kept.join("same.db").exists(), "the repository has it");
+    assert_eq!(std::fs::read_to_string(repo.join(".env")).unwrap(), "KEY=1");
+    let _ = std::fs::remove_dir_all(&base);
+}

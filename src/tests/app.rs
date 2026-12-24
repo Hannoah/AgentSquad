@@ -804,6 +804,7 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
 
 #[test]
 fn env_vault_registers_shares_and_applies_to_project_dotenv() {
+    let _guard = env_lock();
     let dir = scratch_dir("env-modal-e2e");
     let proj_a = dir.join("agent-a");
     let proj_b = dir.join("agent-b");
@@ -1643,6 +1644,7 @@ fn skills_vault_modal_registers_syncs_and_attaches_in_add_edit() {
 
 #[test]
 fn tools_vault_modal_registers_syncs_mcp_and_cli_and_attaches_in_add_edit() {
+    let _guard = env_lock();
     let dir = scratch_dir("tools-modal-e2e");
     let proj_a = dir.join("agent-a");
     let proj_b = dir.join("agent-b");
@@ -2570,5 +2572,77 @@ fn bare_shell_uses_fg_agent_for_stem_and_overrides_stale_claude_usage() {
         .collect();
     assert!(text.contains("Claude 5h"), "{text}");
     drop(app);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn saving_the_edit_form_keeps_a_projects_own_env_and_tool_values() {
+    let _guard = env_lock();
+    let dir = scratch_dir("edit-keeps-own");
+    let project = dir.join("app");
+    fs::create_dir_all(&project).unwrap();
+    let vars = [
+        ("AGENTSQUAD_CONFIG", "config.toml"),
+        ("AGENTSQUAD_ENV", "env.toml"),
+        ("AGENTSQUAD_TOOLS", "tools.toml"),
+    ];
+    let prev = vars.map(|(k, _)| env::var_os(k));
+    for (k, f) in vars {
+        env::set_var(k, dir.join(f));
+    }
+    let cfg = Config {
+        projects: vec![proj("app", project.to_str().unwrap(), &["claude"])],
+        ..Default::default()
+    };
+    save(&cfg).unwrap();
+    let var = |k: &str, v: &str| crate::envvault::EnvEntry {
+        key: k.into(),
+        value: v.into(),
+    };
+    crate::envvault::save_env(&crate::envvault::EnvVault {
+        vars: vec![var("PORT", "3000"), var("SHARED", "1")],
+    })
+    .unwrap();
+    let mut tool = crate::tools::ToolEntry {
+        name: "lint".into(),
+        kind: crate::tools::ToolKind::Cli,
+        command: "lint --mine".into(),
+        description: String::new(),
+        env: Default::default(),
+    };
+    crate::tools::apply_tools(&project, std::slice::from_ref(&tool)).unwrap();
+    tool.command = "lint --shared".into();
+    crate::tools::save_tools(&crate::tools::ToolVault { tools: vec![tool] }).unwrap();
+    fs::write(project.join(".env"), "PORT=3001\n").unwrap();
+
+    let mut app = App::new(cfg, None);
+    app.open_edit();
+    app.add.autostart = true;
+    app.add.env.insert("SHARED".into()); // newly ticked: this one is written
+    app.save_edit();
+    assert_eq!(app.add.err, "");
+    assert_eq!(
+        fs::read_to_string(project.join(".env")).unwrap(),
+        "PORT=3001\nSHARED=1\n"
+    );
+    let tools_md = fs::read_to_string(project.join(".squad/TOOLS.md")).unwrap();
+    assert!(tools_md.contains("lint --mine"), "{tools_md}");
+    assert!(app.message.0.contains("kept own PORT"), "{}", app.message.0);
+    assert!(app.message.0.contains("kept own lint"), "{}", app.message.0);
+
+    // Unticking still removes it.
+    app.open_edit();
+    app.add.env.remove("PORT");
+    app.save_edit();
+    assert_eq!(
+        fs::read_to_string(project.join(".env")).unwrap(),
+        "SHARED=1\n"
+    );
+    for ((k, _), v) in vars.iter().zip(prev) {
+        match v {
+            Some(v) => env::set_var(k, v),
+            None => env::remove_var(k),
+        }
+    }
     let _ = fs::remove_dir_all(&dir);
 }

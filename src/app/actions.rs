@@ -486,9 +486,28 @@ impl App {
             p.path.clone()
         };
         let current_dotenv = envvault::read_dotenv(&path);
-        let env_note = match self.sync_project_dotenv(&path, &self.add.env, &current_dotenv) {
-            Ok((0, 0, 0)) => String::new(),
-            Ok((added, updated, removed)) => format!("; .env (+{added}, ~{updated}, -{removed})"),
+        // The form only knows which keys and tools are ticked: one the project
+        // holds with a value of its own keeps it (`E` and `T` replace it).
+        let kept_env: Vec<String> = self
+            .env_vault
+            .vars
+            .iter()
+            .filter(|e| {
+                self.add.env.contains(&e.key)
+                    && current_dotenv.get(&e.key).is_some_and(|v| *v != e.value)
+            })
+            .map(|e| e.key.clone())
+            .collect();
+        let mut env = self.add.env.clone();
+        env.retain(|k| !kept_env.contains(k));
+        let mut current_env = current_dotenv;
+        current_env.retain(|k, _| !kept_env.contains(k));
+        let env_note = match self.sync_project_dotenv(&path, &env, &current_env) {
+            Ok((0, 0, 0)) => kept_note(&kept_env, "E replaces"),
+            Ok((added, updated, removed)) => format!(
+                "; .env (+{added}, ~{updated}, -{removed}){}",
+                kept_note(&kept_env, "E replaces")
+            ),
             Err(e) => {
                 self.add.err = e;
                 return;
@@ -506,7 +525,7 @@ impl App {
             Ok((added, updated, removed, kept)) => {
                 format!(
                     "; skills (+{added}, ~{updated}, -{removed}){}",
-                    kept_skills_note(&kept)
+                    kept_note(&kept, "K overwrites after asking")
                 )
             }
             Err(e) => {
@@ -514,17 +533,29 @@ impl App {
                 return;
             }
         };
-        let current_tools = tools::read_project_tools(&path, &self.tools_vault);
+        let mut current_tools = tools::read_project_tools(&path, &self.tools_vault);
+        let kept_tools: Vec<String> = current_tools
+            .vault_state
+            .iter()
+            .filter(|(n, s)| **s == SyncState::Differs && self.add.tools.contains(*n))
+            .map(|(n, _)| n.clone())
+            .collect();
+        let mut picked_tools = self.add.tools.clone();
+        picked_tools.retain(|n| !kept_tools.contains(n));
+        current_tools
+            .vault_state
+            .retain(|n, _| !kept_tools.contains(n));
         let tools_note = match tools::sync_project_tools(
             &path,
             &self.tools_vault,
-            &self.add.tools,
+            &picked_tools,
             &current_tools,
         ) {
-            Ok((0, 0, 0)) => String::new(),
-            Ok((added, updated, removed)) => {
-                format!("; tools (+{added}, ~{updated}, -{removed})")
-            }
+            Ok((0, 0, 0)) => kept_note(&kept_tools, "T replaces"),
+            Ok((added, updated, removed)) => format!(
+                "; tools (+{added}, ~{updated}, -{removed}){}",
+                kept_note(&kept_tools, "T replaces")
+            ),
             Err(e) => {
                 self.add.err = format!("tools failed: {e:#}");
                 return;
@@ -1630,10 +1661,10 @@ impl App {
 
 /// Status-bar tail naming the skills a sync left alone because the project
 /// has a different folder under that name; empty when none were.
-pub(crate) fn kept_skills_note(kept: &[String]) -> String {
+pub(crate) fn kept_note(kept: &[String], how: &str) -> String {
     if kept.is_empty() {
         String::new()
     } else {
-        format!("; kept own {} (K overwrites after asking)", kept.join(", "))
+        format!("; kept own {} ({how})", kept.join(", "))
     }
 }

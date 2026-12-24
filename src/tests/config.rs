@@ -1055,6 +1055,9 @@ fn join_command_round_trips_through_split_command() {
         vec!["claude".to_string()],
         vec!["npm".into(), "run".into(), "dev".into()],
         vec!["C:/Program Files/x.exe".into(), "a b".into(), "".into()],
+        vec!["sh".into(), "-c".into(), r#"echo "hi there""#.into()],
+        vec!['"'.to_string(), r#""x"#.into(), r#"a"b"#.into()],
+        vec![r"C:\My Dir\".into(), "next".into()],
     ] {
         assert_eq!(split_command(&join_command(&parts)), parts);
     }
