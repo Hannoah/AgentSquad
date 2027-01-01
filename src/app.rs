@@ -48,6 +48,7 @@ pub(crate) mod draw;
 pub(crate) mod keys;
 pub(crate) mod mouse;
 pub(crate) mod palette;
+pub(crate) mod prompts;
 pub(crate) mod vault;
 pub(crate) use palette::*;
 pub(crate) use vault::*;
@@ -243,6 +244,73 @@ fn restore_screen() {
         DisableMouseCapture,
         crossterm::cursor::Show
     );
+}
+
+fn new_terminal() -> Result<Terminal<CrosstermBackend<io::BufWriter<io::Stdout>>>> {
+    let stdout = io::BufWriter::new(io::stdout());
+    Ok(Terminal::new(CrosstermBackend::new(stdout))?)
+}
+
+/// Take the terminal over for the UI.
+fn enter_screen() -> Result<()> {
+    enable_raw_mode()?;
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        crossterm::cursor::Hide
+    )?;
+    // A multi-line paste then arrives whole instead of as one Enter per line.
+    // Unix only: the Windows console API has no paste event, and asking for
+    // one there would put the raw markers into the key stream.
+    #[cfg(unix)]
+    execute!(io::stdout(), event::EnableBracketedPaste)?;
+    Ok(())
+}
+
+/// Hand the terminal to the editor and keep the sessions drained meanwhile:
+/// a full output channel would stall every agent.
+fn edit_outside(
+    app: &mut App,
+    request: &prompts::EditRequest,
+) -> Option<(String, std::path::PathBuf)> {
+    restore_screen();
+    let started = crate::prompts::dir()
+        .and_then(|dir| crate::editor::Editing::start(&dir, &request.id, &request.text));
+    let result = started.and_then(|mut editing| {
+        // Ctrl+C in the editor's terminal must not take squad down with it.
+        // Set after the spawn, so the editor keeps its own handling.
+        #[cfg(unix)]
+        let old = unsafe {
+            (
+                libc::signal(libc::SIGINT, libc::SIG_IGN),
+                libc::signal(libc::SIGQUIT, libc::SIG_IGN),
+            )
+        };
+        let status = loop {
+            match editing.child.try_wait() {
+                Ok(Some(status)) => break status.success(),
+                Ok(None) => {
+                    app.pump();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break false,
+            }
+        };
+        #[cfg(unix)]
+        unsafe {
+            libc::signal(libc::SIGINT, old.0);
+            libc::signal(libc::SIGQUIT, old.1);
+        }
+        editing.finish(status)
+    });
+    match result {
+        Ok(done) => Some(done),
+        Err(e) => {
+            app.set_message(format!("{e:#}"), Notice::Error);
+            None
+        }
+    }
 }
 
 /// Restores the terminal on exit, including the title it found at start.
@@ -860,6 +928,9 @@ pub(crate) struct App {
     pub(crate) resume: Vec<usize>,
     /// The SITREP reader (`h`), open over the manager.
     pub(crate) history: Option<History>,
+    pub(crate) prompts: Option<prompts::PromptView>,
+    /// Set by a key, carried out by the main loop, which owns the terminal.
+    pub(crate) edit_request: Option<prompts::EditRequest>,
     /// Global search over all sessions (`G`), open over the manager.
     pub(crate) gsearch: Option<GSearch>,
     /// The memory monitor (`M`), open over the manager.
@@ -1062,6 +1133,8 @@ impl App {
             autostart_pending: true,
             resume: Vec::new(),
             history: None,
+            prompts: None,
+            edit_request: None,
             gsearch: None,
             procs: None,
             pane_cache: std::cell::RefCell::new(None),
@@ -1115,6 +1188,7 @@ impl App {
             || self.palette.is_some()
             || self.show_notifications
             || self.history.is_some()
+            || self.prompts.is_some()
             || self.git_view.is_some()
             || self.gsearch.is_some()
             || self.quick_reply.is_some()
@@ -1146,6 +1220,7 @@ impl App {
             || self.quick_reply.as_ref().is_some_and(|q| q.typing)
             || self.gsearch.is_some()
             || self.history.as_ref().is_some_and(|h| h.typing)
+            || self.prompts.as_ref().is_some_and(|p| p.wants_text())
             || self.palette.is_some()
         {
             return false;
@@ -1226,7 +1301,7 @@ impl App {
     /// A session already in the slot is stopped first, on the same worker, so
     /// a restarted server finds its port free. `input` is typed into the new
     /// session.
-    fn begin_start(&mut self, pi: usize, rows: u16, cols: u16, input: Vec<u8>) {
+    pub(crate) fn begin_start(&mut self, pi: usize, rows: u16, cols: u16, input: Vec<u8>) {
         let Some(p) = self.cfg.projects.get(pi).cloned() else {
             return;
         };
@@ -1834,7 +1909,8 @@ impl App {
             self.dirty |= ack_changed;
             s.acked = acked;
             let status_changed = phase_now != phase_before || s.status.is_running() != was_running;
-            let pane_covered = self.history.is_some() || self.git_view.is_some();
+            let pane_covered =
+                self.history.is_some() || self.git_view.is_some() || self.prompts.is_some();
             self.dirty |= status_changed || (changed && selected && !pane_covered);
             sessions_changed |= changed || status_changed || ack_changed;
             if changed {
@@ -2522,19 +2598,8 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
     }
     install_panic_hook();
     let _guard = ScreenGuard(console_title());
-    execute!(
-        io::stdout(),
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        crossterm::cursor::Hide
-    )?;
-    // A multi-line paste then arrives whole instead of as one Enter per line.
-    // Unix only: the Windows console API has no paste event, and asking for
-    // one there would put the raw markers into the key stream.
-    #[cfg(unix)]
-    execute!(io::stdout(), event::EnableBracketedPaste)?;
-    let stdout = io::BufWriter::new(io::stdout());
-    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    enter_screen()?;
+    let mut terminal = new_terminal()?;
     let mut app = App::new(c, initial);
     app.resume = resume;
     let mut ime = crate::ime::ImeGuard::new();
@@ -2600,7 +2665,8 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
                     let pasted = matches!(k.code, KeyCode::Enter | KeyCode::Tab)
                         && last_key.is_some_and(|t| t.elapsed() < PASTE_GAP)
                         && (app.sync_form.is_some()
-                            || app.vault_modal.as_ref().is_some_and(VaultModal::has_editor));
+                            || app.vault_modal.as_ref().is_some_and(VaultModal::has_editor)
+                            || app.prompts.as_ref().is_some_and(|p| p.wants_text()));
                     if !pasted {
                         app.on_key(k, rows, cols);
                     }
@@ -2608,7 +2674,11 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
                 }
                 _ => {}
             }
-            if app.quit || batch.elapsed() >= EVENT_BUDGET || !event::poll(Duration::ZERO)? {
+            if app.quit
+                || app.edit_request.is_some()
+                || batch.elapsed() >= EVENT_BUDGET
+                || !event::poll(Duration::ZERO)?
+            {
                 break;
             }
         }
@@ -2618,6 +2688,19 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
         );
         if app.quit {
             break;
+        }
+        if let Some(request) = app.edit_request.take() {
+            ime.sync(false, false);
+            let text = edit_outside(&mut app, &request);
+            // Saved before the screen is taken back: a failure there must
+            // not cost what was typed.
+            app.finish_edit(&request, text);
+            enter_screen()?;
+            // A new one draws every cell; `clear` would ask the terminal for
+            // the cursor position and give up if no answer comes.
+            terminal = new_terminal()?;
+            need_size = true;
+            title.clear();
         }
     }
     // Starts still in flight join the rest, so shutdown stops them too.

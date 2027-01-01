@@ -161,6 +161,9 @@ impl App {
         let dirs = self.cfg.projects.iter().map(|p| p.path.as_path());
         let errors = secretsync::propagate(&changes, dirs);
         self.reload_vaults();
+        if let Some(v) = self.prompts.as_mut() {
+            v.reload(None);
+        }
         let known: BTreeSet<String> = self.env_vault.vars.iter().map(|v| v.key.clone()).collect();
         self.add.env.retain(|k| known.contains(k));
         if let Some(mut modal) = self.vault_modal.take() {

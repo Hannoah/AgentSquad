@@ -1063,24 +1063,24 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     };
     let mut app = App::new(cfg, None);
     // Down past the last project steps onto the menu in sidebar order
-    // (Development Assets, Settings, Management), then wraps to top.
+    // (Assets, Knowledge, Connections, Management), then wraps to top.
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (1, None));
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!(app.mgmt_sel, Some(2), "Skills");
     app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> Tools
     assert_eq!(app.mgmt_sel, Some(3));
-    for row in [4, 5, 1, 6, 8, 7, 0] {
+    for row in [8, 9, 5, 4, 1, 6, 7, 0] {
         app.on_key(key(KeyCode::Down), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
-    for row in [0, 7, 8, 6, 1, 5] {
+    for row in [0, 7, 6, 1, 4, 5, 9] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
-    for row in [4, 3, 2] {
+    for row in [8, 3, 2] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -2654,8 +2654,9 @@ fn sync_dialog_offers_then_explains_and_masks_the_password() {
             .collect::<String>()
     };
     for heading in [
-        "Development Assets",
-        "Settings",
+        "Assets",
+        "Knowledge",
+        "Connections",
         "Management",
         "LLM endpoints",
     ] {
@@ -2737,4 +2738,117 @@ fn sync_through_the_dialog(app: &mut App, dir: &std::path::Path, env_file: &std:
         // Bring the other PC level before the next round.
         crate::secretsync::sync(&other, None, None, &mut ask).unwrap();
     }
+}
+
+#[test]
+fn prompts_popup_searches_fills_variables_and_restores_a_version() {
+    use crate::prompts;
+    let dir = env::temp_dir().join(format!("squad-test-popup-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut p = prompts::parse("p1", "---\ntitle: Review\n---\nlook at {file}");
+    prompts::save(&dir, &p).unwrap();
+    p.body = "check {file}".into();
+    prompts::save(&dir, &p).unwrap();
+
+    let mut app = App::new(Config::default(), None);
+    app.prompts = Some(crate::app::prompts::PromptView::open(dir.clone()).unwrap());
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let mut screen = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let cells = term.backend().buffer().content().iter();
+        cells.map(|c| c.symbol()).collect::<String>()
+    };
+    assert!(screen(&mut app).contains("check {file}"));
+    // No session to send to: the popup stays and says so.
+    app.on_key(key(KeyCode::Enter), 30, 100);
+    assert!(screen(&mut app).contains("Fill in"));
+    app.on_paste("main.rs".into());
+    app.on_key(key(KeyCode::Enter), 30, 100);
+    assert!(app.prompts.is_some() && app.message.0.contains("No project"));
+    // History shows the change and restoring brings the old text back.
+    app.on_key(key(KeyCode::Char('h')), 30, 100);
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("- look at {file}") && shown.contains("+ check {file}"),
+        "{shown}"
+    );
+    app.on_key(key(KeyCode::Char('r')), 30, 100);
+    assert_eq!(prompts::load(&dir, "p1").unwrap().body, "look at {file}");
+    // `e` and `n` only ask the main loop for an editor.
+    app.on_key(key(KeyCode::Char('ㄷ')), 30, 100);
+    assert!(app.edit_request.take().is_some_and(|r| r.id == "p1"));
+    // Delete asks first.
+    app.on_key(key(KeyCode::Char('d')), 30, 100);
+    app.on_key(key(KeyCode::Char('n')), 30, 100);
+    assert!(prompts::load(&dir, "p1").is_some());
+    app.on_key(key(KeyCode::Char('d')), 30, 100);
+    app.on_key(key(KeyCode::Char('y')), 30, 100);
+    assert!(prompts::deleted(&dir, "p1"));
+    app.on_key(key(KeyCode::Esc), 30, 100);
+    assert!(app.prompts.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_reaches_a_running_session_as_one_paste() {
+    use crate::prompts;
+    let dir = env::temp_dir().join(format!("squad-test-send-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = prompts::parse("p1", "---\ntitle: T\n---\nfirst line\nsecond line");
+    prompts::save(&dir.join("prompts"), &p).unwrap();
+    for (bracketed, name) in [(true, "paste"), (false, "plain")] {
+        let got = dir.join(name);
+        let on = if bracketed {
+            "printf '\\033[?2004h';"
+        } else {
+            ""
+        };
+        let script = format!("stty raw -echo; {on} echo ready; cat > '{}'", got.display());
+        let cfg = Config {
+            projects: vec![proj(
+                "a",
+                &dir.display().to_string(),
+                &["sh", "-c", &script],
+            )],
+            ..Default::default()
+        };
+        let mut app = App::new(cfg, None);
+        app.begin_start(0, 24, 80, Vec::new());
+        let wait = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !done(app) {
+                assert!(Instant::now() < end, "timed out ({name})");
+                app.pump();
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(&mut app, &|app| {
+            app.sessions[0]
+                .as_ref()
+                .is_some_and(|s| s.parser.screen().contents().contains("ready"))
+        });
+        app.prompts = Some(crate::app::prompts::PromptView::open(dir.join("prompts")).unwrap());
+        app.on_key(key(KeyCode::Enter), 24, 80);
+        if !bracketed {
+            assert!(
+                app.prompts.is_some(),
+                "a plain program is asked about first"
+            );
+            app.on_key(key(KeyCode::Char('y')), 24, 80);
+        }
+        assert!(app.prompts.is_none(), "{}", app.message.0);
+        let want: &[u8] = if bracketed {
+            b"\x1b[200~first line\nsecond line\x1b[201~\r"
+        } else {
+            b"first line\rsecond line\r"
+        };
+        wait(&mut app, &|_| {
+            fs::read(&got).is_ok_and(|b| b.ends_with(b"\r") && b.len() >= want.len())
+        });
+        assert_eq!(fs::read(&got).unwrap(), want, "{name}");
+        shutdown_all(&mut app.sessions);
+    }
+    let _ = fs::remove_dir_all(&dir);
 }

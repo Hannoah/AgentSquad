@@ -386,3 +386,32 @@ fn a_file_name_other_pcs_cannot_take_stays_here() {
     w.sync(&b, None).unwrap();
     assert_eq!(get(&b), vars(&[("K", "v")]));
 }
+
+#[test]
+fn prompts_sync_and_only_a_real_delete_travels() {
+    let w = World::new("prompts");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    let dir = |env: &Path| env.with_file_name("prompts");
+    let p = crate::prompts::parse("p1", "---\ntitle: T\n---\nfirst");
+    crate::prompts::save(&dir(&a), &p).unwrap();
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+
+    // A lost folder is refilled.
+    fs::remove_dir_all(dir(&b)).unwrap();
+    w.sync(&b, None).unwrap();
+    assert_eq!(crate::prompts::load(&dir(&b), "p1").unwrap().body, "first");
+
+    // A change from elsewhere lands in this PC's history.
+    let mut next = p.clone();
+    next.body = "second".into();
+    crate::prompts::save(&dir(&a), &next).unwrap();
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+    assert_eq!(crate::prompts::history(&dir(&b), "p1")[0].1.body, "first");
+
+    crate::prompts::delete(&dir(&b), "p1").unwrap();
+    w.sync(&b, None).unwrap();
+    w.sync(&a, None).unwrap();
+    assert!(crate::prompts::load(&dir(&a), "p1").is_none());
+}

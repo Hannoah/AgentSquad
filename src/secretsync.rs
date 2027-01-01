@@ -23,6 +23,8 @@ const MAGIC: &[u8] = b"SQSEC1";
 /// Written once more than secrets travel, so an older squad stops instead of
 /// taking the extra entries for secrets.
 const MAGIC2: &[u8] = b"SQSEC2";
+/// Prompts came later: a squad that knows `SQSEC2` only would refuse them.
+const MAGIC3: &[u8] = b"SQSEC3";
 const SALT: usize = 16;
 const NONCE: usize = 24;
 const FILE: &str = "secrets.bin";
@@ -146,6 +148,16 @@ fn update_holders(
     errors
 }
 
+/// A prompt's key says nothing to a person: its title does.
+pub fn label(key: &str, value: Option<&str>) -> String {
+    match (key.strip_prefix("prompt/"), value) {
+        (Some(id), Some(text)) => {
+            format!("prompt \"{}\"", crate::prompts::parse(id, text).title)
+        }
+        _ => key.to_string(),
+    }
+}
+
 /// Which side wins a key changed differently here and on the remote.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Prefer {
@@ -205,7 +217,9 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
     };
     let text = toml::to_string(&vault)?;
     let nonce = random::<NONCE>()?;
-    let magic = if vars.keys().all(|key| is_secret(key)) {
+    let magic = if vars.keys().any(|key| key.starts_with("prompt/")) {
+        MAGIC3
+    } else if vars.keys().all(|key| is_secret(key)) {
         MAGIC
     } else {
         MAGIC2
@@ -227,7 +241,7 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
 
 fn salt_of(data: &[u8]) -> Result<[u8; SALT]> {
     let head = MAGIC.len() + SALT;
-    if data.len() < head + NONCE || !(data.starts_with(MAGIC) || data.starts_with(MAGIC2)) {
+    if data.len() < head + NONCE || ![MAGIC, MAGIC2, MAGIC3].iter().any(|m| data.starts_with(m)) {
         bail!("{FILE} is not a squad secret file (or needs a newer squad)");
     }
     Ok(data[MAGIC.len()..head].try_into()?)
@@ -537,11 +551,16 @@ fn sync_repo(
             if unreadable.contains(key) {
                 kept.insert(key.clone(), value.clone());
             }
-            if unreadable.contains(key) || key.starts_with("lesson/") {
+            if unreadable.contains(key) || vaults.restores(key) {
                 mine.entry(key.clone()).or_insert_with(|| value.clone());
             }
         }
-        let merged = merge(&base, &mine, &theirs, prefer).map_err(Conflict)?;
+        let merged = merge(&base, &mine, &theirs, prefer).map_err(|keys| {
+            let named = keys
+                .iter()
+                .map(|k| label(k, mine.get(k).or_else(|| theirs.get(k)).map(String::as_str)));
+            Conflict(named.collect())
+        })?;
         if let Some(commit) = remote.as_ref().filter(|_| merged == theirs) {
             break (merged, commit.clone(), kept);
         }

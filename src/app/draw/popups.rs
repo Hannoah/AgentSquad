@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::prompts::{PromptMode, PromptUse};
 
 impl App {
     pub(super) fn draw_git_view(&self, f: &mut Frame) {
@@ -511,6 +512,193 @@ impl App {
                 usize::from(scroll),
             );
         }
+    }
+
+    /// Saved prompts: names on the left; the text, its history diff or the
+    /// variable form on the right.
+    pub(super) fn draw_prompts(&self, f: &mut Frame) {
+        let Some(v) = &self.prompts else {
+            return;
+        };
+        let popup = history_popup(f.area());
+        f.render_widget(ratatui::widgets::Clear, popup);
+        let hints: &[(&str, &str)] = match &v.mode {
+            _ if v.typing => &[("Enter", "keeps"), ("Esc", "clears")],
+            PromptMode::List => &[
+                ("Enter", "send"),
+                ("y", "copy"),
+                ("e", "edit"),
+                ("n", "new"),
+                ("h", "history"),
+                ("/", "search"),
+                ("d", "delete"),
+                ("Esc", "close"),
+            ],
+            PromptMode::History { .. } => &[("↑↓", "version"), ("r", "restore"), ("Esc", "back")],
+            PromptMode::Vars { .. } => &[("↑↓/Tab", "field"), ("Enter", "next"), ("Esc", "back")],
+            PromptMode::ConfirmDelete => &[("y", "delete"), ("Esc", "keep")],
+            PromptMode::ConfirmLines(_) => &[("y", "send anyway"), ("Esc", "cancel")],
+        };
+        let search = if v.typing || !v.query.is_empty() {
+            format!("· /{} ", v.query.as_str())
+        } else {
+            String::new()
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(Line::from(Span::styled(
+                format!(" Prompts ({}) {search}", v.items.len()),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            )))
+            .title_bottom(
+                popup_footer_line(hints, usize::from(popup.width.saturating_sub(4)))
+                    .right_aligned(),
+            );
+        f.render_widget(block, popup);
+        let (left, right) = history_cols(popup);
+        let rows = usize::from(left.height).max(1);
+        let top = keep_visible(v.top.get(), v.sel, rows);
+        v.top.set(top);
+        let list: Vec<Line> = v
+            .view
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(rows)
+            .map(|(i, &at)| {
+                let p = &v.items[at];
+                let style = if i == v.sel {
+                    Style::default()
+                        .bg(Color::Cyan)
+                        .fg(Color::Black)
+                        .add_modifier(ratatui::style::Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                let mark = if i == v.sel { "▸ " } else { "  " };
+                let label = fit(
+                    &sanitize_chrome_line(&p.title),
+                    usize::from(left.width).saturating_sub(2),
+                );
+                Line::from(Span::styled(format!("{mark}{label}"), style))
+            })
+            .collect();
+        f.render_widget(Paragraph::new(list), left);
+
+        let wrap_w = right.width.saturating_sub(1);
+        let dim = Style::default().fg(Color::DarkGray);
+        let plain = |text: &str, style: Style| -> Vec<Line<'static>> {
+            crate::app::wrap_text_lines(&sanitize_chrome_text(text), wrap_w)
+                .into_iter()
+                .map(|l| Line::from(Span::styled(l, style)))
+                .collect()
+        };
+        let mut lines: Vec<Line> = Vec::new();
+        let mut scroll = usize::from(v.scroll.get());
+        match (&v.mode, v.current()) {
+            (_, None) => lines = plain("No prompts yet. Press n to write one.", dim),
+            (PromptMode::History { versions, sel }, Some(now)) => {
+                if let Some((secs, old)) = versions.get(*sel) {
+                    let stamp = crate::ledger::utc_stamp(*secs);
+                    lines = plain(
+                        &format!(
+                            "Version {} of {}, replaced {stamp}\n- this version   + now\n",
+                            sel + 1,
+                            versions.len()
+                        ),
+                        dim,
+                    );
+                    let old = crate::prompts::render(old);
+                    for (mark, text) in crate::prompts::diff(&old, &crate::prompts::render(now)) {
+                        let color = match mark {
+                            '-' => Color::Red,
+                            '+' => Color::Green,
+                            _ => Color::Reset,
+                        };
+                        lines.extend(plain(&format!("{mark} {text}"), Style::default().fg(color)));
+                    }
+                }
+            }
+            (
+                PromptMode::Vars {
+                    then,
+                    names,
+                    values,
+                    at,
+                },
+                Some(_),
+            ) => {
+                let verb = if *then == PromptUse::Copy {
+                    "copy"
+                } else {
+                    "send"
+                };
+                lines = plain(
+                    &format!("Fill in, then Enter to {verb}. Blank stays as is.\n"),
+                    dim,
+                );
+                let label_w = names.iter().map(|n| width(n)).max().unwrap_or(0).min(20);
+                let avail = usize::from(wrap_w).saturating_sub(label_w + 5);
+                for (i, (name, value)) in names.iter().zip(values).enumerate() {
+                    let pad = " ".repeat(label_w.saturating_sub(width(name)));
+                    let mark = if i == *at { ">" } else { " " };
+                    let mut row = vec![Span::styled(
+                        format!("{mark} {}{pad} : ", fit(name, label_w)),
+                        Style::default().fg(Color::Cyan),
+                    )];
+                    if i == *at {
+                        let (l, c, r) = value.render_parts();
+                        let (l, c, r) = input_window(&l, c, &r, avail);
+                        row.push(Span::raw(l));
+                        row.push(Span::styled(
+                            c.to_string(),
+                            Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
+                        ));
+                        row.push(Span::raw(r));
+                    } else {
+                        row.push(Span::raw(value.as_str()));
+                    }
+                    lines.push(Line::from(row));
+                }
+                // Keep the active field on screen.
+                scroll = (*at + 3).saturating_sub(usize::from(right.height));
+            }
+            (mode, Some(p)) => {
+                let question = match mode {
+                    PromptMode::ConfirmDelete => Some("Delete this prompt? (y/Esc)"),
+                    PromptMode::ConfirmLines(_) => {
+                        Some("This program takes each line as Enter. Send anyway? (y/Esc)")
+                    }
+                    _ => None,
+                };
+                if let Some(q) = question {
+                    lines = plain(q, Style::default().fg(Color::Yellow));
+                }
+                if !p.tags.is_empty() {
+                    lines.extend(plain(&format!("#{}", p.tags.join(" #")), dim));
+                }
+                lines.push(Line::from(""));
+                lines.extend(plain(&p.body, Style::default()));
+            }
+        }
+        // A question is at the top and must stay visible.
+        if matches!(
+            v.mode,
+            PromptMode::ConfirmDelete | PromptMode::ConfirmLines(_)
+        ) {
+            scroll = 0;
+        }
+        let scroll = scroll.min(lines.len().saturating_sub(1));
+        if matches!(v.mode, PromptMode::List | PromptMode::History { .. }) {
+            v.scroll.set(scroll as u16);
+        }
+        f.render_widget(
+            Paragraph::new(lines.split_off(scroll)).block(Block::default().borders(Borders::LEFT)),
+            right,
+        );
     }
 
     /// The memory monitor: biggest processes first, the picked row marked.

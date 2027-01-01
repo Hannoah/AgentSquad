@@ -33,17 +33,15 @@ impl App {
                 " Shared Skills Vault ".to_string()
             }
             (VaultKindState::Tool { .. }, VaultTarget::AddForm) => {
-                " Shared Tools Vault -> new project ".to_string()
+                " MCP & CLI -> new project ".to_string()
             }
             (VaultKindState::Tool { .. }, VaultTarget::Project(pi)) => {
                 format!(
-                    " Shared Tools -> {} (MCP + .squad/TOOLS.md) ",
+                    " MCP & CLI -> {} (MCP + .squad/TOOLS.md) ",
                     project_name(pi)
                 )
             }
-            (VaultKindState::Tool { .. }, VaultTarget::VaultOnly) => {
-                " Shared Tools Vault ".to_string()
-            }
+            (VaultKindState::Tool { .. }, VaultTarget::VaultOnly) => " MCP & CLI ".to_string(),
             (VaultKindState::Ref { .. }, VaultTarget::AddForm) => {
                 " Shared References Vault -> new project ".to_string()
             }
@@ -88,7 +86,7 @@ impl App {
             ])));
         } else if form.offer {
             lines.push(text("Use these secrets on your other PCs too?"));
-            lines.push(text("Lessons, skills, settings and references go along."));
+            lines.push(text("Lessons, prompts, skills, settings, references too."));
             lines.push(Line::from(""));
             lines.push(Line::from(hint_spans(&[
                 ("y", "sync across PCs"),
@@ -1143,14 +1141,14 @@ fn vault_tab_line(m: &VaultModal) -> Line<'static> {
         &[
             ("E:Secrets", m.is_env()),
             ("K:Skills", m.is_skill()),
-            ("T:Tools", m.is_tool()),
+            ("T:MCP", m.is_tool()),
             ("R:Refs", m.is_ref()),
         ]
     } else {
         &[
             ("E:Secrets", m.is_env()),
             ("K:Skills", m.is_skill()),
-            ("T:Tools", m.is_tool()),
+            ("T:MCP", m.is_tool()),
             ("R:Refs", m.is_ref()),
             ("O:Endpoints", m.is_model()),
             ("V:Srv", m.is_server()),

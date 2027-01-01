@@ -5,7 +5,7 @@
 use crate::{
     claude_settings::{self, SettingEntry, SettingVault},
     config::atomic_write_bytes,
-    envvault, knowledge, refs, skills,
+    envvault, knowledge, prompts, refs, skills,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ pub struct Vaults {
     pub skills: PathBuf,
     pub settings: PathBuf,
     pub lessons: PathBuf,
+    pub prompts: PathBuf,
 }
 
 impl Vaults {
@@ -36,6 +37,7 @@ impl Vaults {
             skills: env_file.with_file_name("skills.toml"),
             settings: env_file.with_file_name("claude_settings.toml"),
             lessons: env_file.with_file_name("memory"),
+            prompts: env_file.with_file_name("prompts"),
         }
     }
 
@@ -50,6 +52,7 @@ impl Vaults {
             skills: skills::skills_path()?,
             settings: claude_settings::settings_path()?,
             lessons: knowledge::dir()?,
+            prompts: prompts::dir()?,
         })
     }
 
@@ -61,7 +64,18 @@ impl Vaults {
             Some(("ref", _)) => self.refs.exists(),
             Some(("skill", _)) => self.skills.exists(),
             Some(("setting", _)) => self.settings.exists(),
+            Some(("prompt", _)) => self.prompts.exists(),
             Some(_) => self.lessons.exists(),
+        }
+    }
+
+    /// Whether an entry missing here must be restored rather than deleted
+    /// everywhere: lessons always, prompts unless deleted in the app.
+    pub fn restores(&self, key: &str) -> bool {
+        match key.split_once('/') {
+            Some(("lesson", _)) => true,
+            Some(("prompt", id)) => !prompts::deleted(&self.prompts, id),
+            _ => false,
         }
     }
 
@@ -74,6 +88,9 @@ impl Vaults {
         }
         for s in claude_settings_from(&self.settings)?.settings {
             out.insert(format!("setting/{}", s.name), toml::to_string(&s)?);
+        }
+        for p in prompts::load_all(&self.prompts)? {
+            out.insert(format!("prompt/{}", p.id), prompts::render(&p));
         }
         for s in skills::load_skills_from(&self.skills)?.skills {
             let key = format!("skill/{}", s.name);
@@ -167,6 +184,17 @@ impl Vaults {
                 upsert(&mut v.skills, |s| s.name == *name, new);
             }
             skills::save_skills_to(&v, &self.skills)?;
+        }
+        for (_, id, value) in changed.iter().filter(|c| c.0 == "prompt") {
+            match value {
+                Some(text) => {
+                    prompts::save(&self.prompts, &prompts::parse(id, text))?;
+                }
+                None if self.prompts.join(format!("{id}.md")).exists() => {
+                    prompts::delete(&self.prompts, id)?;
+                }
+                None => {}
+            }
         }
         for (_, name, value) in changed.iter().filter(|c| c.0 == "lesson") {
             // A lesson is never deleted by a sync; retiring is a move.
@@ -346,6 +374,7 @@ fn check(kind: &str, name: &str, value: Option<&str>) -> Result<()> {
         "setting" => crate::models::validate_model_name(name).is_ok_and(|n| n == name),
         "skill" => skills::validate_skill_name(name).is_ok_and(|n| n == name),
         "lesson" => lesson_name(name),
+        "prompt" => prompts::valid_id(name),
         _ => false,
     };
     if !ok {

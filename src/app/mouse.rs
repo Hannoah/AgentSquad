@@ -56,7 +56,10 @@ impl App {
                 h.query.insert(ch);
             }
             h.refilter();
-        } else if self.paste_sync_form(&data) || self.paste_vault_modal(&data) {
+        } else if self.paste_prompts(&data)
+            || self.paste_sync_form(&data)
+            || self.paste_vault_modal(&data)
+        {
         } else if self.mode == Mode::Add {
             for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
                 if let Some(input) = self.add_input() {
@@ -152,6 +155,9 @@ impl App {
                 (p.sel + 1).min(p.items.len().saturating_sub(1))
             };
             p.load_cmd();
+            self.dirty = true;
+        } else if let (Some(lines), Some(v)) = (wheel_lines(m.kind), self.prompts.as_mut()) {
+            v.scroll_by(-lines);
             self.dirty = true;
         } else if let (Some(lines), Some(h)) = (wheel_lines(m.kind), self.history.as_mut()) {
             let popup = history_popup(area.into());
@@ -320,6 +326,16 @@ impl App {
                             self.send_quick_reply(pi, bytes);
                         }
                     }
+                }
+                self.dirty = true;
+            } else if let Some(v) = self.prompts.as_mut() {
+                let popup = history_popup(area.into());
+                let at = ratatui::layout::Position::new(m.column, m.row);
+                let (left_col, _) = history_cols(popup);
+                if !popup.contains(at) {
+                    self.prompts = None;
+                } else if left_col.contains(at) {
+                    v.click(usize::from(m.row - left_col.y));
                 }
                 self.dirty = true;
             } else if let Some(g) = self.git_view.as_mut() {

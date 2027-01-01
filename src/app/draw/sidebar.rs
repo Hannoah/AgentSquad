@@ -277,6 +277,7 @@ impl App {
                     .vault_modal
                     .as_ref()
                     .is_some_and(VaultModal::is_setting),
+                9 => self.prompts.is_some(),
                 _ => false,
             };
             if self.mgmt_sel == Some(item.idx) {
@@ -331,8 +332,9 @@ impl App {
                 SidebarRow::Blank => window.push(ListItem::new(Line::from(""))),
                 SidebarRow::MgmtHeader(title) => {
                     let short = match title {
-                        "Development Assets" => "Dev",
-                        "Settings" => "Set",
+                        "Assets" => "Ast",
+                        "Knowledge" => "Knw",
+                        "Connections" => "Con",
                         _ => "Mgmt",
                     };
                     window.push(ListItem::new(Line::from(Span::styled(

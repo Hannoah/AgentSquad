@@ -9,6 +9,7 @@ AgentSquad(`squad`)는 프로젝트마다 터미널 세션 하나를 한 화면�
   - `envvault`, `secretsync`: 공유 비밀값(`env.toml`)과 프로젝트 `.env` 반영, 비공개 Git 저장소를 통한 PC 간 암호화 동기화(`squad secret sync`). 교훈·스킬·Claude 설정·참조 목록도 `syncassets`가 같은 암호화 파일에 `종류/이름` 항목으로 실어 보낸다.
   - `config`: 설정 파일과 프로젝트 모델(종류, 지휘 관계, 고정).
   - `session`: PTY 세션과 `SessionStatus`.
+  - `prompts`, `editor`: 저장한 프롬프트(`prompts/<id>.md`, `.history/`, `.trash/`)와 외부 편집기 실행. 화면은 `app/prompts.rs`(`P`). 사이드바 메뉴는 Assets(Skills, MCP & CLI, Claude settings), Knowledge(Prompts, Lessons, References), Connections(Secrets, LLM endpoints, Servers), Management.
   - `sys`: 프로세스 트리, CPU/메모리 측정, 프로세스 종료. 플랫폼별 코드는 `cfg`로 나눈다.
   - `ui`: ratatui 렌더링과 `Mode`.
   - `updater`: GitHub Release 자동 업데이트.

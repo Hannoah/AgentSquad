@@ -14,7 +14,8 @@ use crate::config::{
 use crate::ui::{cli_help, empty_list_hint, list_table};
 use crate::updater::{install_update, is_newer, latest_tag_result};
 use crate::{
-    completion, config, envvault, knowledge, ledger, refs, secretsync, skills, tools, updater,
+    completion, config, envvault, knowledge, ledger, prompts, refs, secretsync, skills, tools,
+    updater,
 };
 
 pub(crate) fn parse_update_args(args: &[String]) -> Result<bool> {
@@ -116,6 +117,26 @@ pub fn run(args: Vec<String>) -> Result<()> {
             // Sent back to file a SITREP: the turn goes on.
             Some(out) => println!("{out}"),
             None => ledger::write_state(ledger::STATE_DONE, &input),
+        }
+        return Ok(());
+    }
+    // `squad prompt import <export.json>`: bring a prompt-vault library over.
+    if args.first().map(String::as_str) == Some("prompt") {
+        const USAGE: &str = "Usage: squad prompt <list | import <prompt-vault export.json>>";
+        let dir = prompts::dir()?;
+        match (args.get(1).map(String::as_str), args.get(2)) {
+            (Some("list") | None, _) => {
+                for p in prompts::load_all(&dir)? {
+                    println!("{}", config::sanitize_chrome_line(&p.title));
+                }
+            }
+            (Some("import"), Some(file)) => {
+                let text =
+                    std::fs::read_to_string(file).with_context(|| format!("Cannot read {file}"))?;
+                let (added, updated) = prompts::import(&dir, &text)?;
+                println!("Imported prompts: {added} new, {updated} updated");
+            }
+            _ => bail!("{USAGE}"),
         }
         return Ok(());
     }
@@ -586,7 +607,8 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
                     (_, None) => "-",
                     _ => "~",
                 };
-                println!("  {mark} {key}");
+                let value = new.as_deref().or(old.as_deref());
+                println!("  {mark} {}", secretsync::label(key, value));
             }
             let dirs = c.projects.iter().map(|p| p.path.as_path());
             let errors = secretsync::propagate(&changes, dirs);

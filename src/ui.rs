@@ -130,10 +130,11 @@ pub fn help_lines() -> Vec<&'static str> {
         "Agents & Worktrees",
         "u, o, b    commander / order all / brief (.squad/)",
         "W, J       new worktree agent / merge worktree back",
-        "Assets, Settings, Management",
-        "E/K/T/R    secrets / skills / tools / references",
-        "O, V, C    LLM endpoints / servers / Claude settings",
-        "M, L       memory monitor / lessons",
+        "Assets, Knowledge, Connections",
+        "K/T/C      skills / MCP & CLI / Claude settings",
+        "P, L, R    prompts / lessons / references",
+        "E, O, V    secrets / LLM endpoints / servers",
+        "M          memory monitor",
         "Search & Views",
         "/, F/Ctrl+F  filter (text, is:waiting…) / find in session",
         "F3/⇧F3, G  step find matches / find in all sessions",
@@ -1021,6 +1022,7 @@ Usage:
                                                      Manage shared tools (MCP across agy/claude/muse/codex + .squad/TOOLS.md)
   squad refs <list|add [NAME] --url URL [--desc D]|remove NAME|apply proj|unapply proj NAME...>
                                                      Manage shared reference links (CLAUDE.md + AGENTS.md)
+  squad prompt <list|import FILE>                    Saved prompts; import a prompt-vault JSON export
   squad lessons [<word>]                             Index of shared lessons (memory/), or those matching
   squad list                                         List registered projects
   squad remove <name>                                Unregister (does not delete files)

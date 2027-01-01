@@ -59,6 +59,10 @@ impl App {
             self.key_gsearch(k);
             return;
         }
+        if self.prompts.is_some() {
+            self.key_prompts(k);
+            return;
+        }
         if self.history.as_ref().is_some_and(|h| h.typing) {
             self.key_history(k);
             return;
@@ -837,6 +841,7 @@ impl App {
             KeyCode::Char('T') => self.open_tool_modal(self.selected_vault_target()),
             KeyCode::Char('R') => self.open_ref_modal(self.selected_vault_target()),
             KeyCode::Char('L') => self.open_lessons(),
+            KeyCode::Char('P') => self.open_prompts(),
             KeyCode::Char('O') => self.open_model_modal(self.selected_vault_target()),
             KeyCode::Char('V') => self.open_server_modal(),
             KeyCode::Char('C') => self.open_setting_modal(self.selected_vault_target()),

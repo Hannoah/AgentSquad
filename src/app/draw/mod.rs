@@ -74,6 +74,7 @@ impl App {
             self.draw_help(f);
         }
         self.draw_history(f);
+        self.draw_prompts(f);
         self.draw_git_view(f);
         self.draw_procs(f);
         self.draw_gsearch(f);
@@ -149,58 +150,65 @@ pub(super) struct MgmtItem {
 }
 
 /// In sidebar order, which is also the arrow-key order.
-pub(super) const MGMT_ITEMS: [MgmtItem; 9] = [
+pub(super) const MGMT_ITEMS: [MgmtItem; 10] = [
     MgmtItem {
-        section: "Development Assets",
+        section: "Assets",
         idx: 2,
         label: "Skills",
         key: "K",
         row_id: SKILLS_ROW,
     },
     MgmtItem {
-        section: "Development Assets",
+        section: "Assets",
         idx: 3,
-        label: "Tools",
+        label: "MCP & CLI",
         key: "T",
         row_id: TOOLS_ROW,
     },
     MgmtItem {
-        section: "Development Assets",
-        idx: 4,
-        label: "References",
-        key: "R",
-        row_id: REFS_ROW,
-    },
-    MgmtItem {
-        section: "Development Assets",
-        idx: 5,
-        label: "Lessons",
-        key: "L",
-        row_id: LESSONS_ROW,
-    },
-    MgmtItem {
-        section: "Development Assets",
-        idx: 1,
-        label: "Secrets",
-        key: "E",
-        row_id: ENV_ROW,
-    },
-    MgmtItem {
-        section: "Development Assets",
-        idx: 6,
-        label: "LLM endpoints",
-        key: "O",
-        row_id: MODELS_ROW,
-    },
-    MgmtItem {
-        section: "Settings",
+        section: "Assets",
         idx: 8,
         label: "Claude settings",
         key: "C",
         row_id: SETTINGS_ROW,
     },
     MgmtItem {
-        section: "Settings",
+        section: "Knowledge",
+        idx: 9,
+        label: "Prompts",
+        key: "P",
+        row_id: PROMPTS_ROW,
+    },
+    MgmtItem {
+        section: "Knowledge",
+        idx: 5,
+        label: "Lessons",
+        key: "L",
+        row_id: LESSONS_ROW,
+    },
+    MgmtItem {
+        section: "Knowledge",
+        idx: 4,
+        label: "References",
+        key: "R",
+        row_id: REFS_ROW,
+    },
+    MgmtItem {
+        section: "Connections",
+        idx: 1,
+        label: "Secrets",
+        key: "E",
+        row_id: ENV_ROW,
+    },
+    MgmtItem {
+        section: "Connections",
+        idx: 6,
+        label: "LLM endpoints",
+        key: "O",
+        row_id: MODELS_ROW,
+    },
+    MgmtItem {
+        section: "Connections",
         idx: 7,
         label: "Servers",
         key: "V",
