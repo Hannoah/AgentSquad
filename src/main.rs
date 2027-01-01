@@ -14,6 +14,7 @@ pub mod knowledge;
 pub mod ledger;
 pub mod models;
 pub mod pathpick;
+pub mod plugins;
 pub mod prompts;
 pub mod refs;
 pub mod secretsync;

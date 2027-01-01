@@ -150,7 +150,7 @@ pub(super) struct MgmtItem {
 }
 
 /// In sidebar order, which is also the arrow-key order.
-pub(super) const MGMT_ITEMS: [MgmtItem; 11] = [
+pub(super) const MGMT_ITEMS: [MgmtItem; 12] = [
     MgmtItem {
         section: "Assets",
         idx: 2,
@@ -164,6 +164,13 @@ pub(super) const MGMT_ITEMS: [MgmtItem; 11] = [
         label: "MCP Servers",
         key: "T",
         row_id: TOOLS_ROW,
+    },
+    MgmtItem {
+        section: "Assets",
+        idx: 11,
+        label: "Plugins",
+        key: "B",
+        row_id: PLUGINS_ROW,
     },
     MgmtItem {
         section: "Assets",

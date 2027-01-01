@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.94 | Assets에 Plugins(B) 추가: ~/.claude/plugins/의 설치된 플러그인과 마켓플레이스를 자동 탐색하고 plugins.toml 항목을 함께 표시하며, 프로젝트별 .claude/settings.local.json의 enabledPlugins·extraKnownMarketplaces를 토글·관리(다른 설정 키 보존). | 태그 `v0.15.94` 참고 |
 | v0.15.93 | 사이드바 및 모달에서 기존 MCP & CLI를 Assets의 MCP Servers(T)와 Knowledge의 CLI Commands(I)로 분리(tools.toml·squad tools CLI·Add 폼 호환 유지, 한쪽 적용 시 다른 쪽 항목 보존). 볼트 모달 탭 표시 라벨과 클릭 판정 라벨이 달라 엉뚱한 탭이 눌리던 버그 수정. | 태그 `v0.15.93` 참고 |
 | v0.15.92 | LLM 엔드포인트 테스트(curl)에 리다이렉트 프로토콜 제한(--proto-redir =http,https) 추가, App::mgmt_sel 주석 현행화. E2E 테스트 3종(history_e2e, paste_e2e, prompt_editor_e2e) 통과 확인. | 태그 `v0.15.92` 참고 |
 | v0.15.91 | 프롬프트 태그 줄바꿈 주입 차단 및 id 검증 강화, 공백 전용 프롬프트 저장 방지, 캡처 로그 로테이션 시 핸들 먼저 닫도록 수정(Windows 호환), 동기화 폼 붙여넣기 제어문자 제거 및 오류 문구 초기화, 원격 URL 복구 실패가 동기화 원본 오류를 가리지 않도록 수정, wiki 문서 현행화. | 태그 `v0.15.91` 참고 |

@@ -841,6 +841,7 @@ impl App {
             KeyCode::Char('T') => {
                 self.open_tool_modal(self.selected_vault_target(), Some(ToolKind::Mcp))
             }
+            KeyCode::Char('B') => self.open_plugin_modal(self.selected_vault_target()),
             KeyCode::Char('I') => {
                 self.open_tool_modal(self.selected_vault_target(), Some(ToolKind::Cli))
             }

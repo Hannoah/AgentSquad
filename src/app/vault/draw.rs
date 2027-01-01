@@ -76,6 +76,11 @@ impl App {
                 project_name(pi)
             ),
             (VaultKindState::Setting { .. }, _) => " Claude Settings ".to_string(),
+            (VaultKindState::Plugin { .. }, VaultTarget::Project(pi)) => format!(
+                " Plugins -> {}/.claude/settings.local.json ",
+                project_name(pi)
+            ),
+            (VaultKindState::Plugin { .. }, _) => " Plugins ".to_string(),
         }
     }
 
@@ -415,6 +420,19 @@ impl App {
                 );
                 (0, nw, bw, dw, head)
             }
+            VaultKindState::Plugin { .. } => {
+                let show_badge = matches!(m.target, VaultTarget::Project(_));
+                let nw = 28usize.min(inner_w / 2);
+                let bw = if show_badge { 10usize } else { 0 };
+                let dw = inner_w.saturating_sub(prefix_cols + nw + bw + 3).max(8);
+                let head = format!(
+                    "{prefix}{:<nw$}  {:<dw$}{}",
+                    "Plugin",
+                    "Repo / Info",
+                    if bw > 0 { "  local" } else { "" },
+                );
+                (0, nw, bw, dw, head)
+            }
         };
 
         if header_area.height > 0 {
@@ -581,7 +599,8 @@ impl App {
                 .collect(),
             VaultKindState::Model { .. }
             | VaultKindState::Server { .. }
-            | VaultKindState::Setting { .. } => Vec::new(),
+            | VaultKindState::Setting { .. }
+            | VaultKindState::Plugin { .. } => Vec::new(),
         }
     }
 
@@ -850,6 +869,43 @@ impl App {
                 }
                 Line::from(spans)
             }
+            VaultKindState::Plugin {
+                entries,
+                project_plugins,
+                ..
+            } => {
+                let entry = &entries[i];
+                let checked = m.picked.contains(&entry.id);
+                let mut spans = vault_row_prefix(can_pick, active, checked, row_style);
+                let detail = match (entry.repo.is_empty(), entry.description.is_empty()) {
+                    (false, false) => format!("{} — {}", entry.repo, entry.description),
+                    (false, true) => entry.repo.clone(),
+                    (true, false) => entry.description.clone(),
+                    (true, true) => String::new(),
+                };
+                push_vault_name_detail(
+                    &mut spans, &entry.id, &detail, name_w, detail_w, active, row_style,
+                );
+                if badge_w > 0 {
+                    let local = project_plugins.get(&entry.id).copied();
+                    let (badge, color) = match (local, checked) {
+                        (Some(true), true) => ("  enabled", Color::Green),
+                        (Some(true), false) => ("  removes", Color::Red),
+                        (Some(false), false) => ("  disabled", Color::DarkGray),
+                        (_, true) => ("  enables", Color::Yellow),
+                        (None, false) => ("", Color::Reset),
+                    };
+                    spans.push(Span::styled(
+                        badge,
+                        if active {
+                            row_style.add_modifier(ratatui::style::Modifier::BOLD)
+                        } else {
+                            Style::default().fg(color)
+                        },
+                    ));
+                }
+                Line::from(spans)
+            }
         }
     }
 
@@ -927,6 +983,16 @@ impl App {
                     " New Claude Setting Block "
                 },
                 ed.editing_key.is_some(),
+            ),
+            VaultKindState::Plugin {
+                editor: Some(ed), ..
+            } => (
+                if ed.editing_name.is_some() {
+                    " Edit Plugin "
+                } else {
+                    " New Plugin "
+                },
+                ed.editing_name.is_some(),
             ),
             _ => return,
         };
@@ -1145,6 +1211,24 @@ impl App {
                 }
                 ed_lines.push(editor_hint_or_err(&ed.err, ed_w, false));
             }
+            VaultKindState::Plugin {
+                editor: Some(ed), ..
+            } => {
+                let avail = ed_w.saturating_sub(11).max(4);
+                for (fi, (label, input, ph)) in [
+                    ("Plugin", &ed.name, Some("name@marketplace")),
+                    ("Repo", &ed.url, Some("(optional · owner/repo)")),
+                    ("Desc", &ed.desc, Some("(optional)")),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let row =
+                        render_editor_input_row_ph(label, 6, input, ed.field == fi, avail, *ph);
+                    ed_lines.push(row);
+                }
+                ed_lines.push(editor_hint_or_err(&ed.err, ed_w, false));
+            }
             VaultKindState::Setting {
                 editor: Some(ed), ..
             } => {
@@ -1225,16 +1309,17 @@ fn vault_tab_line(m: &VaultModal) -> Line<'static> {
             ..
         } => 3,
         VaultKindState::Tool { .. } => 2,
+        VaultKindState::Plugin { .. } => 4,
         VaultKindState::Ref { .. } => {
             if m.target == VaultTarget::AddForm {
                 3
             } else {
-                4
+                5
             }
         }
-        VaultKindState::Model { .. } => 5,
-        VaultKindState::Server { .. } => 6,
-        VaultKindState::Setting { .. } => 7,
+        VaultKindState::Model { .. } => 6,
+        VaultKindState::Server { .. } => 7,
+        VaultKindState::Setting { .. } => 8,
     };
     let mut spans = vec![Span::raw(" ")];
     for (i, &(label, idx)) in tabs.iter().enumerate() {

@@ -203,6 +203,46 @@ impl App {
         self.vault_modal = Some(modal);
     }
 
+    /// `B`: Claude Code plugins (`name@marketplace`), auto-discovering installed
+    /// plugins and toggling per-project `enabledPlugins` in `.claude/settings.local.json`.
+    pub(crate) fn open_plugin_modal(&mut self, target: VaultTarget) {
+        if let Ok(fresh) = plugins::load_plugins() {
+            self.plugins_vault = fresh;
+        }
+        let target = if target == VaultTarget::AddForm {
+            VaultTarget::VaultOnly
+        } else {
+            target
+        };
+        let installed = plugins::discover_installed();
+        let entries = plugins::merged_view(&self.plugins_vault, &installed);
+        let project_plugins = self
+            .target_dir(target)
+            .map(|dir| plugins::read_project_plugins(&dir))
+            .unwrap_or_default();
+        let picked = project_plugins
+            .iter()
+            .filter(|(_, on)| **on)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut modal = VaultModal::new(
+            target,
+            picked,
+            VaultKindState::Plugin {
+                entries,
+                project_plugins,
+                editor: None,
+            },
+        );
+        if matches!(
+            &modal.kind,
+            VaultKindState::Plugin { entries, .. } if entries.is_empty()
+        ) {
+            modal.open_blank_editor();
+        }
+        self.vault_modal = Some(modal);
+    }
+
     /// Space/click on a row. A model replaces any other picked model of its
     /// provider: a project's `.env` holds one per provider.
     pub(super) fn toggle_pick(&self, modal: &mut VaultModal, name: String) {
@@ -232,6 +272,7 @@ impl App {
             VaultKindState::Model { .. } => self.models_vault.models.len(),
             VaultKindState::Server { .. } => self.servers_vault.vars.len(),
             VaultKindState::Setting { .. } => self.settings_vault.settings.len(),
+            VaultKindState::Plugin { entries, .. } => entries.len(),
         }
     }
 
@@ -256,6 +297,7 @@ impl App {
                 .settings
                 .get(idx)
                 .map(|e| e.name.clone()),
+            VaultKindState::Plugin { entries, .. } => entries.get(idx).map(|e| e.id.clone()),
         }
     }
 
@@ -321,14 +363,15 @@ impl App {
         } else {
             modal.target
         };
-        match dest % 8 {
+        match dest % 9 {
             0 => self.open_env_modal(target),
             1 => self.open_skill_modal(target),
             2 => self.open_tool_modal(target, Some(ToolKind::Mcp)),
             3 => self.open_tool_modal(target, Some(ToolKind::Cli)),
-            4 => self.open_ref_modal(target),
-            5 => self.open_model_modal(target),
-            6 => self.open_server_modal(),
+            4 => self.open_plugin_modal(target),
+            5 => self.open_ref_modal(target),
+            6 => self.open_model_modal(target),
+            7 => self.open_server_modal(),
             _ => self.open_setting_modal(target),
         }
         true
@@ -338,7 +381,7 @@ impl App {
         let count = if modal.target == VaultTarget::AddForm {
             4
         } else {
-            8
+            9
         };
         let cur = match &modal.kind {
             VaultKindState::Env { .. } => 0,
@@ -348,10 +391,11 @@ impl App {
                 ..
             } => 3,
             VaultKindState::Tool { .. } => 2,
-            VaultKindState::Ref { .. } => 4,
-            VaultKindState::Model { .. } => 5,
-            VaultKindState::Server { .. } => 6,
-            VaultKindState::Setting { .. } => 7,
+            VaultKindState::Plugin { .. } => 4,
+            VaultKindState::Ref { .. } => 5,
+            VaultKindState::Model { .. } => 6,
+            VaultKindState::Server { .. } => 7,
+            VaultKindState::Setting { .. } => 8,
         };
         let next = if forward {
             (cur + 1) % count
@@ -527,19 +571,20 @@ impl App {
             }
             KeyCode::Esc => return false,
             KeyCode::Char(c) if c == modal.close_hotkey() => return false,
-            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'I' | 'R' | 'O' | 'V' | 'C'))
+            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'I' | 'B' | 'R' | 'O' | 'V' | 'C'))
                 if !(modal.target == VaultTarget::AddForm
-                    && matches!(c, 'I' | 'O' | 'V' | 'C')) =>
+                    && matches!(c, 'I' | 'B' | 'O' | 'V' | 'C')) =>
             {
                 let dest = match c {
                     'E' => 0,
                     'K' => 1,
                     'T' => 2,
                     'I' => 3,
-                    'R' => 4,
-                    'O' => 5,
-                    'V' => 6,
-                    _ => 7,
+                    'B' => 4,
+                    'R' => 5,
+                    'O' => 6,
+                    'V' => 7,
+                    _ => 8,
                 };
                 let owned = std::mem::replace(
                     modal,
@@ -765,6 +810,28 @@ impl App {
                     Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
                 }
             }
+            VaultKindState::Plugin { entries, .. } => {
+                let mut next = self.plugins_vault.clone();
+                if plugins::remove_plugin(&mut next, target_name) {
+                    match plugins::save_plugins(&next) {
+                        Ok(()) => {
+                            self.plugins_vault = next;
+                            *entries = plugins::merged_view(
+                                &self.plugins_vault,
+                                &plugins::discover_installed(),
+                            );
+                            modal.picked.remove(target_name);
+                            modal.initial_picked.remove(target_name);
+                        }
+                        Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
+                    }
+                } else {
+                    self.set_message(
+                        "Installed plugin comes from ~/.claude/plugins; untick to disable in project",
+                        Notice::Info,
+                    );
+                }
+            }
         }
         let vis_len = self.vault_filtered_indices(modal).len();
         modal.sel = modal.sel.min(vis_len.saturating_sub(1));
@@ -895,6 +962,26 @@ impl App {
                     *editor = Some(ed);
                 }
             }
+            VaultKindState::Plugin {
+                entries, editor, ..
+            } => {
+                if let Some(entry) = entries.get(sel_idx) {
+                    let mut name_in = LineInput::new();
+                    name_in.set(&entry.id);
+                    let mut url_in = LineInput::new();
+                    url_in.set(&entry.repo);
+                    let mut desc_in = LineInput::new();
+                    desc_in.set(&entry.description);
+                    *editor = Some(RefEditor {
+                        name: name_in,
+                        url: url_in,
+                        desc: desc_in,
+                        field: 1,
+                        editing_name: Some(entry.id.clone()),
+                        err: String::new(),
+                    });
+                }
+            }
         }
     }
 
@@ -912,6 +999,7 @@ impl App {
                 VaultKindState::Model { .. } => self.save_model_editor(modal),
                 VaultKindState::Server { .. } => self.save_server_editor(modal),
                 VaultKindState::Setting { .. } => self.save_setting_editor(modal),
+                VaultKindState::Plugin { .. } => self.save_plugin_editor(modal),
             }
             return;
         }
@@ -999,6 +1087,9 @@ impl App {
                 _ => {}
             },
             VaultKindState::Ref {
+                editor: Some(ed), ..
+            }
+            | VaultKindState::Plugin {
                 editor: Some(ed), ..
             } => match k.code {
                 KeyCode::Tab | KeyCode::Down => ed.field = (ed.field + 1) % 3,

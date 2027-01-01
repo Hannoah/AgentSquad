@@ -194,6 +194,13 @@ pub(crate) enum VaultKindState {
         reveal: bool,
         editor: Option<EnvEditor>,
     },
+    /// Shared Claude Code plugins (`B`): `entries` merges auto-discovered local
+    /// plugins with `plugins.toml`. `RefEditor` holds `(id, repo, desc)`.
+    Plugin {
+        entries: Vec<PluginEntry>,
+        project_plugins: BTreeMap<String, bool>,
+        editor: Option<RefEditor>,
+    },
 }
 
 /// Unified Shared Vault & project-sync popup (`Env`, `Skills`, `Tools`, `References`).
@@ -276,6 +283,10 @@ impl VaultModal {
         matches!(self.kind, VaultKindState::Setting { .. })
     }
 
+    pub(crate) fn is_plugin(&self) -> bool {
+        matches!(self.kind, VaultKindState::Plugin { .. })
+    }
+
     pub(crate) fn has_editor(&self) -> bool {
         match &self.kind {
             VaultKindState::Env { editor, .. } => editor.is_some(),
@@ -285,6 +296,7 @@ impl VaultModal {
             VaultKindState::Model { editor, .. } => editor.is_some(),
             VaultKindState::Server { editor } => editor.is_some(),
             VaultKindState::Setting { editor, .. } => editor.is_some(),
+            VaultKindState::Plugin { editor, .. } => editor.is_some(),
         }
     }
 
@@ -300,6 +312,7 @@ impl VaultModal {
             VaultKindState::Model { editor, .. } => editor.as_ref().is_some_and(|e| e.field != 0),
             VaultKindState::Server { editor } => editor.is_some(),
             VaultKindState::Setting { editor, .. } => editor.is_some(),
+            VaultKindState::Plugin { editor, .. } => editor.is_some(),
         }
     }
 
@@ -324,6 +337,11 @@ impl VaultModal {
                 ed.field = 1;
                 *editor = Some(ed);
             }
+            VaultKindState::Plugin { editor, .. } => {
+                let mut ed = RefEditor::blank();
+                ed.field = 0;
+                *editor = Some(ed);
+            }
         }
     }
 
@@ -336,6 +354,7 @@ impl VaultModal {
             VaultKindState::Model { editor, .. } => *editor = None,
             VaultKindState::Server { editor } => *editor = None,
             VaultKindState::Setting { editor, .. } => *editor = None,
+            VaultKindState::Plugin { editor, .. } => *editor = None,
         }
     }
 
@@ -392,6 +411,9 @@ impl VaultModal {
             }
             VaultKindState::Ref {
                 editor: Some(ed), ..
+            }
+            | VaultKindState::Plugin {
+                editor: Some(ed), ..
             } => {
                 let input = match ed.field {
                     0 => &mut ed.name,
@@ -430,7 +452,7 @@ impl VaultModal {
                     7
                 }
             }
-            VaultKindState::Ref { .. } => 6,
+            VaultKindState::Ref { .. } | VaultKindState::Plugin { .. } => 6,
             VaultKindState::Model { .. } => 8,
             VaultKindState::Server { .. } | VaultKindState::Setting { .. } => 5,
         }
@@ -449,6 +471,7 @@ impl VaultModal {
             VaultKindState::Model { .. } => 'O',
             VaultKindState::Server { .. } => 'V',
             VaultKindState::Setting { .. } => 'C',
+            VaultKindState::Plugin { .. } => 'B',
         }
     }
 
@@ -469,6 +492,7 @@ impl VaultModal {
             VaultKindState::Model { .. } => "endpoint",
             VaultKindState::Server { .. } => "server",
             VaultKindState::Setting { .. } => "setting",
+            VaultKindState::Plugin { .. } => "plugin",
         }
     }
 
@@ -489,6 +513,7 @@ impl VaultModal {
             VaultKindState::Model { .. } => "endpoint",
             VaultKindState::Server { .. } => "server",
             VaultKindState::Setting { .. } => "setting",
+            VaultKindState::Plugin { .. } => "plugin",
         }
     }
 
@@ -509,6 +534,7 @@ impl VaultModal {
             VaultKindState::Model { .. } => "write .env",
             VaultKindState::Server { .. } => "",
             VaultKindState::Setting { .. } => "write local",
+            VaultKindState::Plugin { .. } => "write local",
         }
     }
 
@@ -541,6 +567,9 @@ impl VaultModal {
             VaultKindState::Setting { .. } => {
                 "  No Claude settings yet. Press a to paste JSON or load a file."
             }
+            VaultKindState::Plugin { .. } => {
+                "  No plugins found yet. Press a to register <name>@<marketplace>."
+            }
         }
     }
 
@@ -572,6 +601,9 @@ impl VaultModal {
             }
             VaultKindState::Setting { .. } => {
                 "Blank Name saves each top-level key as its own block (permissions, hooks...)"
+            }
+            VaultKindState::Plugin { .. } => {
+                "Writes enabledPlugins (+ extraKnownMarketplaces) in .claude/settings.local.json"
             }
         }
     }
@@ -628,10 +660,11 @@ pub(super) fn vault_tabs(target: VaultTarget) -> &'static [(&'static str, usize)
             ("K:Skills", 1),
             ("T:MCP", 2),
             ("I:CLI", 3),
-            ("R:Refs", 4),
-            ("O:Endpoints", 5),
-            ("V:Srv", 6),
-            ("C:Settings", 7),
+            ("B:Plugins", 4),
+            ("R:Refs", 5),
+            ("O:Endpoints", 6),
+            ("V:Srv", 7),
+            ("C:Settings", 8),
         ]
     }
 }

@@ -710,16 +710,16 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     app.context_sel = 0;
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(
-        app.context_sel, 12,
+        app.context_sel, 13,
         "Up wraps to last stopped menu item (Remove project)"
     );
     app.on_key(key(KeyCode::Char('j')), 24, 54);
     assert_eq!(app.context_sel, 0, "j wraps back to first item");
-    // Item index 9 on stopped menu is History.
-    for _ in 0..9 {
+    // Item index 10 on stopped menu is History.
+    for _ in 0..10 {
         app.on_key(key(KeyCode::Down), 24, 54);
     }
-    assert_eq!(app.context_sel, 9);
+    assert_eq!(app.context_sel, 10);
     app.on_key(key(KeyCode::Enter), 24, 54);
     assert!(app.context_menu.is_none());
     assert!(
@@ -1070,7 +1070,7 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!(app.mgmt_sel, Some(2), "Skills");
     app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> MCP Servers
     assert_eq!(app.mgmt_sel, Some(3));
-    for row in [8, 9, 5, 4, 10, 1, 6, 7, 0] {
+    for row in [11, 8, 9, 5, 4, 10, 1, 6, 7, 0] {
         app.on_key(key(KeyCode::Down), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -1080,7 +1080,7 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
-    for row in [8, 3, 2] {
+    for row in [8, 11, 3, 2] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -2910,5 +2910,54 @@ fn finish_edit_ignores_whitespace_only_prompt() {
     app.finish_edit(&req, Some(("   \t  \n".into(), temp.clone())));
     assert!(app.message.0.contains("Empty prompt"), "{}", app.message.0);
     assert!(!temp.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugins_modal_registers_and_enables_in_local_settings() {
+    let _lock = crate::tests::env_lock();
+    let dir = std::env::temp_dir().join(format!("squad-test-plugins-ui-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let proj = dir.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let plugins_file = dir.join("plugins.toml");
+    std::env::set_var("AGENTSQUAD_PLUGINS", &plugins_file);
+
+    let cfg = Config {
+        projects: vec![Project {
+            name: "agent".into(),
+            path: proj.clone(),
+            command: vec!["claude".into()],
+            kind: Kind::Agent,
+            autostart: false,
+            restart_on_crash: false,
+            reports_to: None,
+            ledger: false,
+            pinned: false,
+            worktree: false,
+        }],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.selected = 0;
+    app.on_key(key(KeyCode::Char('B')), 27, 80);
+    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_plugin));
+    assert!(app.vault_modal.as_ref().unwrap().has_editor());
+    for ch in "demo@demo-mp".chars() {
+        app.on_key(key(KeyCode::Char(ch)), 27, 80);
+    }
+    app.on_key(key(KeyCode::Tab), 27, 80);
+    for ch in "org/demo-mp".chars() {
+        app.on_key(key(KeyCode::Char(ch)), 27, 80);
+    }
+    app.on_key(key(KeyCode::Enter), 27, 80);
+    assert_eq!(app.plugins_vault.plugins.len(), 1);
+    app.on_key(key(KeyCode::Enter), 27, 80);
+    assert!(app.vault_modal.is_none());
+    let raw = fs::read_to_string(proj.join(".claude/settings.local.json")).unwrap();
+    assert!(raw.contains("\"demo@demo-mp\": true"), "{raw}");
+    assert!(raw.contains("\"org/demo-mp\""), "{raw}");
+
+    std::env::remove_var("AGENTSQUAD_PLUGINS");
     let _ = fs::remove_dir_all(&dir);
 }

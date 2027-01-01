@@ -29,6 +29,9 @@ impl App {
         if let Ok(fresh) = models::load_models() {
             self.models_vault = fresh;
         }
+        if let Ok(fresh) = plugins::load_plugins() {
+            self.plugins_vault = fresh;
+        }
         if let Ok(fresh) = servers_path().and_then(|p| envvault::load_env_from(&p)) {
             self.servers_vault = fresh;
         }
@@ -335,6 +338,62 @@ impl App {
         }
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(valid_name);
+        }
+        modal.close_editor();
+    }
+
+    pub(super) fn save_plugin_editor(&mut self, modal: &mut VaultModal) {
+        self.reload_vaults();
+        let VaultKindState::Plugin {
+            entries,
+            editor: Some(ed),
+            ..
+        } = &mut modal.kind
+        else {
+            return;
+        };
+        let id = match plugins::validate_plugin_id(&ed.name.as_str()) {
+            Ok(id) => id,
+            Err(e) => {
+                ed.err = e;
+                ed.field = 0;
+                return;
+            }
+        };
+        let repo = match plugins::validate_repo(&ed.url.as_str()) {
+            Ok(r) => r,
+            Err(e) => {
+                ed.err = e;
+                ed.field = 1;
+                return;
+            }
+        };
+        let mut next = self.plugins_vault.clone();
+        if let Some(old) = ed.editing_name.as_deref() {
+            if !old.eq_ignore_ascii_case(&id) {
+                plugins::remove_plugin(&mut next, old);
+            }
+        }
+        plugins::upsert_plugin(
+            &mut next,
+            PluginEntry {
+                id: id.clone(),
+                repo,
+                description: ed.desc.as_str().trim().to_string(),
+            },
+        );
+        if let Err(e) = plugins::save_plugins(&next) {
+            ed.err = format!("Save failed: {e:#}");
+            return;
+        }
+        self.plugins_vault = next;
+        *entries = plugins::merged_view(&self.plugins_vault, &plugins::discover_installed());
+        let pos = entries.iter().position(|e| e.id == id);
+        if modal.target != VaultTarget::VaultOnly {
+            modal.picked.insert(id);
+        }
+        if let Some(pos) = pos {
+            self.sync_filtered_sel(modal, pos);
         }
         modal.close_editor();
     }
@@ -731,7 +790,8 @@ impl App {
                     VaultKindState::Ref { .. } => self.add.refs = picked,
                     VaultKindState::Model { .. }
                     | VaultKindState::Server { .. }
-                    | VaultKindState::Setting { .. } => {}
+                    | VaultKindState::Setting { .. }
+                    | VaultKindState::Plugin { .. } => {}
                 }
                 false
             }
@@ -894,6 +954,29 @@ impl App {
                             }
                             Err(e) => {
                                 self.message = (format!("Settings failed: {e:#}"), Notice::Error);
+                                true
+                            }
+                        }
+                    }
+                    VaultKindState::Plugin { entries, .. } => {
+                        match plugins::sync_project_plugins(
+                            &project_path,
+                            entries,
+                            &modal.picked,
+                            &modal.initial_picked,
+                        ) {
+                            Ok((0, 0)) => false,
+                            Ok((added, removed)) => {
+                                self.message = (
+                                    format!(
+                                        "Updated {project_name} plugins (+{added} enabled, -{removed} removed); restart its session to use them"
+                                    ),
+                                    Notice::Info,
+                                );
+                                false
+                            }
+                            Err(e) => {
+                                self.message = (format!("Plugins failed: {e:#}"), Notice::Error);
                                 true
                             }
                         }

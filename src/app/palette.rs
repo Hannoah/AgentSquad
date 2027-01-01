@@ -111,6 +111,7 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("Secrets", KeyCode::Char('E'), "E", "Vault"),
     item("Skills", KeyCode::Char('K'), "K", "Vault"),
     item("MCP Servers", KeyCode::Char('T'), "T", "Vault"),
+    item("Plugins", KeyCode::Char('B'), "B", "Vault"),
     item("CLI Commands", KeyCode::Char('I'), "I", "Vault"),
     item("References", KeyCode::Char('R'), "R", "Vault"),
     item("Lessons", KeyCode::Char('L'), "L", "Vault"),

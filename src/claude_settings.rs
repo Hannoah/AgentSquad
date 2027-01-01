@@ -275,7 +275,7 @@ fn fill(into: &mut JsonValue, from: &JsonValue) {
     }
 }
 
-fn read_local(dir: &Path) -> Result<(PathBuf, JsonValue)> {
+pub(crate) fn read_local(dir: &Path) -> Result<(PathBuf, JsonValue)> {
     if remote(dir).is_some() {
         bail!("Claude settings cannot be written to a project on a server");
     }

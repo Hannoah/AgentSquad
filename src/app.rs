@@ -34,6 +34,7 @@ use crate::input::*;
 use crate::ledger;
 use crate::models::{self, ModelVault, Provider};
 use crate::pathpick::{self, PathState, Pick};
+use crate::plugins::{self, PluginEntry, PluginVault};
 use crate::refs::{self, ProjectReferences, ReferenceVault};
 use crate::select::Selection;
 use crate::session::*;
@@ -946,6 +947,8 @@ pub(crate) struct App {
     pub(crate) servers_vault: EnvVault,
     /// Claude Code setting blocks (`C`).
     pub(crate) settings_vault: SettingVault,
+    /// Shared Claude Code plugins (`B`).
+    pub(crate) plugins_vault: PluginVault,
     pub(crate) vault_modal: Option<VaultModal>,
     /// The secrets sync dialog, drawn over the vault popup.
     pub(crate) sync_form: Option<vault::SyncForm>,
@@ -985,7 +988,7 @@ pub(crate) struct App {
     /// Arrow keys past the last project land on the Management rows:
     /// `0` = Memory monitor, `1` = Secrets, `2` = Skills, `3` = MCP Servers,
     /// `4` = References, `5` = Lessons, `6` = LLM endpoints, `7` = Servers,
-    /// `8` = Claude settings, `9` = Prompts, `10` = CLI Commands.
+    /// `8` = Claude settings, `9` = Prompts, `10` = CLI Commands, `11` = Plugins.
     pub(crate) mgmt_sel: Option<usize>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,
@@ -1020,6 +1023,7 @@ impl App {
         let models_vault = models::load_models().unwrap_or_default();
         let servers_vault = load_servers();
         let settings_vault = claude_settings::load_settings().unwrap_or_default();
+        let plugins_vault = plugins::load_plugins().unwrap_or_default();
         let selected = start_selection(
             &cfg.projects,
             &order,
@@ -1144,6 +1148,7 @@ impl App {
             refs_vault,
             models_vault,
             settings_vault,
+            plugins_vault,
             servers_vault,
             vault_modal: None,
             sync_form: None,

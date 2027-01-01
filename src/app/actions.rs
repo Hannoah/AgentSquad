@@ -884,7 +884,7 @@ impl App {
 
     /// Open Management row `m`: `0` Memory monitor, `1` Secrets, `2` Skills,
     /// `3` MCP Servers, `4` References, `5` Lessons, `6` LLM endpoints, `7` Servers,
-    /// `8` Claude settings, `9` Prompts, `10` CLI Commands.
+    /// `8` Claude settings, `9` Prompts, `10` CLI Commands, `11` Plugins.
     pub(super) fn open_mgmt(&mut self, m: usize) {
         self.mode = Mode::Manager;
         let target = self.selected_vault_target();
@@ -900,6 +900,7 @@ impl App {
             8 => self.open_setting_modal(target),
             9 => self.open_prompts(),
             10 => self.open_tool_modal(target, Some(ToolKind::Cli)),
+            11 => self.open_plugin_modal(target),
             _ => {}
         }
     }
@@ -1171,6 +1172,7 @@ impl App {
             'E' => self.open_env_modal(target),
             'K' => self.open_skill_modal(target),
             'T' => self.open_tool_modal(target, Some(ToolKind::Mcp)),
+            'B' => self.open_plugin_modal(target),
             'I' => self.open_tool_modal(target, Some(ToolKind::Cli)),
             'R' => self.open_ref_modal(target),
             'h' => self.open_history(),
