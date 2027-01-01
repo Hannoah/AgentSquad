@@ -6,7 +6,7 @@ AgentSquad(`squad`)는 프로젝트마다 터미널 세션 하나를 한 화면�
 
 - 바이너리 `squad`의 진입점은 `src/main.rs`(CLI 명령 처리)이고, 나머지는 모듈로 나뉜다.
   - `app`: 이벤트 루프. `app.rs`(상태, 틱 처리, `run`), `app/draw/`(그리기), `app/keys.rs`(키 입력), `app/mouse.rs`(마우스, 붙여넣기, 크기 변경), `app/actions.rs`(확인창, 우클릭 메뉴, 명령 하달, 브리핑), `app/vault/`(공유 볼트 모달: Secrets, Skills, Tools, References, LLM endpoints, Servers, Claude settings).
-  - `envvault`, `secretsync`: 공유 비밀값(`env.toml`)과 프로젝트 `.env` 반영, 비공개 Git 저장소를 통한 PC 간 암호화 동기화(`squad secret sync`). 교훈·스킬·Claude 설정·참조 목록도 `syncassets`가 같은 암호화 파일에 `종류/이름` 항목으로 실어 보낸다.
+  - `envvault`, `secretsync`: 공유 비밀값(`env.toml`)과 프로젝트 `.env` 반영, 비공개 Git 저장소를 통한 PC 간 암호화 동기화(`squad secret sync`). 교훈·스킬·Claude 설정·참조 목록·프롬프트도 `syncassets`가 같은 암호화 파일에 `종류/이름` 항목으로 실어 보낸다.
   - `config`: 설정 파일과 프로젝트 모델(종류, 지휘 관계, 고정).
   - `session`: PTY 세션과 `SessionStatus`.
   - `prompts`, `editor`: 저장한 프롬프트(`prompts/<id>.md`, `.history/`, `.trash/`)와 외부 편집기 실행. 화면은 `app/prompts.rs`(`P`). 사이드바 메뉴는 Assets(Skills, MCP & CLI, Claude settings), Knowledge(Prompts, Lessons, References), Connections(Secrets, LLM endpoints, Servers), Management.
@@ -17,7 +17,7 @@ AgentSquad(`squad`)는 프로젝트마다 터미널 세션 하나를 한 화면�
   - `input`(입력 줄), `pathpick`(추가 폼의 경로 선택과 Tab 완성), `select`(터미널 텍스트 선택).
   - `usage`(Claude Code 상태줄 입력으로 받는 컨텍스트·비용·플랜 한도), `worktree`(`W`, `squad worktree`의 git worktree 생성·삭제, `J` 머지백, `.git/HEAD`로 읽는 브랜치 표시). `app/palette.rs`는 명령 팔레트(`:`).
 - 테스트는 `src/tests.rs`(공용 `use`와 헬퍼)와 `src/tests/`의 모듈별 파일로 나뉜다. 실제 `squad`를 pty에서 돌리는 e2e는 `tests/history_e2e.rs`(`cargo test --test history_e2e -- --ignored --nocapture`). 빌드 설정은 `Cargo.toml`. 모듈 분리 이력은 [log.md](log.md) 참고.
-- 입력 모드는 `mode: Mode` 하나로 표현한다(Manager, Focus, Send, Filter, Add, Help). 확인 팝업은 별도 `confirm_*` 상태. `App`의 메서드는 위 파일들에 `impl App` 블록으로 나뉘어 있고, 파일 사이에서 부르는 메서드는 `pub(super)`다.
+- 입력 모드는 `mode: Mode` 하나로 표현한다(Manager, Focus, Send, Filter, Search, Add, Help). 확인 팝업은 별도 `confirm_*` 상태. `App`의 메서드는 위 파일들에 `impl App` 블록으로 나뉘어 있고, 파일 사이에서 부르는 메서드는 `pub(super)`다.
 - 주요 의존성: ratatui(화면), crossterm(입력), portable-pty(세션 PTY), vt100(터미널 에뮬레이션), serde + toml(설정), anyhow. 플랫폼별로 Windows는 windows-sys, Unix(macOS)는 libc(프로세스 트리, 측정, 종료 신호).
 - `portable-pty`는 0.8에 고정했다. 0.9는 콘솔이 없는 환경에서 시작 시 멈춘다(`Cargo.toml` 주석 참고).
 - 세션은 PTY로 띄우고 출력은 읽기 스레드가 채널로 보낸다(채널 크기 32, 가득 차면 읽기 스레드가 대기). 세션 시작(`Session::spawn`, 약 150ms)은 작업 스레드에서 하고 결과를 채널로 받는다(`App::begin_start`/`finish_start`). 시작 중에 친 키는 모아 두었다가 세션이 뜨면 보낸다.

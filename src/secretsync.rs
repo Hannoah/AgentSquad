@@ -1,6 +1,6 @@
-//! `squad secret sync`: share secrets, lessons, skills, Claude settings and
-//! references between PCs through a private git repository that only ever
-//! holds them encrypted.
+//! `squad secret sync`: share secrets, lessons, skills, Claude settings,
+//! references and prompts between PCs through a private git repository that
+//! only ever holds them encrypted.
 
 use crate::claude_settings::{self, SettingEntry};
 use crate::config::atomic_write_bytes;
@@ -450,7 +450,8 @@ pub fn sync(
     // conflict it stays: the next run is meant for that repository.
     if let (Some(previous), Err(e)) = (previous, &result) {
         if !e.is::<Conflict>() {
-            git(&repo, &["remote", "set-url", "origin", &previous])?;
+            // Preserve the sync error even if restoring the old URL fails.
+            let _ = git(&repo, &["remote", "set-url", "origin", &previous]);
         }
     }
     result

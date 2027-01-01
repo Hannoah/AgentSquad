@@ -15,8 +15,9 @@ const CAP: u64 = 20 * 1024 * 1024;
 
 pub struct Capture {
     path: PathBuf,
-    file: File,
+    file: Option<File>,
     written: u64,
+    cap: u64,
 }
 
 impl Capture {
@@ -37,9 +38,10 @@ impl Capture {
         fs::create_dir_all(dir).ok()?;
         let path = dir.join(format!("{name}-{secs}-{}.bin", std::process::id()));
         let mut c = Self {
-            file: open(&path)?,
+            file: Some(open(&path)?),
             path,
             written: 0,
+            cap: CAP,
         };
         c.size(rows, cols);
         Some(c)
@@ -51,20 +53,26 @@ impl Capture {
     }
 
     pub fn output(&mut self, bytes: &[u8]) {
-        if self.written > CAP {
-            let _ = fs::rename(&self.path, self.path.with_extension("old"));
-            if let Some(f) = open(&self.path) {
-                self.file = f;
-                self.written = 0;
-            }
+        if self.written > self.cap {
+            self.rotate();
         }
         self.put(bytes);
     }
 
+    fn rotate(&mut self) {
+        // Drop the open handle first so Windows allows renaming the file.
+        self.file = None;
+        let _ = fs::rename(&self.path, self.path.with_extension("old"));
+        self.written = 0;
+        self.file = open(&self.path);
+    }
+
     // A failed write loses a diagnostic, never the session.
     fn put(&mut self, bytes: &[u8]) {
-        if self.file.write_all(bytes).is_ok() {
-            self.written += bytes.len() as u64;
+        if let Some(f) = self.file.as_mut() {
+            if f.write_all(bytes).is_ok() {
+                self.written += bytes.len() as u64;
+            }
         }
     }
 }
@@ -100,6 +108,21 @@ mod tests {
         let text = fs::read_to_string(&c.path).unwrap();
         assert!(c.path.starts_with(&dir) && text.contains(";size;24;80"));
         assert!(text.contains("hello") && text.contains(";size;30;90"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn output_rotates_past_cap_without_holding_old_handle() {
+        let dir = std::env::temp_dir().join(format!("squad-capture-rot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut c = Capture::start(&dir, "rot", 24, 80).unwrap();
+        c.cap = c.written + 10;
+        c.output(b"0123456789abcdef");
+        c.output(b"after");
+        let old = fs::read_to_string(c.path.with_extension("old")).unwrap();
+        let cur = fs::read_to_string(&c.path).unwrap();
+        assert!(old.contains("0123456789abcdef"));
+        assert_eq!(cur, "after");
         let _ = fs::remove_dir_all(&dir);
     }
 }

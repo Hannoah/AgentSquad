@@ -333,8 +333,13 @@ impl App {
                 1 => &mut form.password,
                 _ => &mut form.repeat,
             };
-            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+            let mut changed = false;
+            for ch in data.chars().filter(|c| !c.is_control()) {
                 input.insert(ch);
+                changed = true;
+            }
+            if changed {
+                form.err.clear();
             }
             self.dirty = true;
         }

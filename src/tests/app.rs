@@ -2666,7 +2666,11 @@ fn sync_dialog_offers_then_explains_and_masks_the_password() {
     assert!(screen(&mut app).contains("this PC only"));
     app.on_key(key(KeyCode::Char('y')), 30, 100);
     assert!(screen(&mut app).contains("EMPTY PRIVATE repository"));
-    app.on_paste("https://example.invalid/me/secrets.git".into());
+    app.sync_form.as_mut().unwrap().err = "Paste the repository URL.".into();
+    app.on_paste("https://example.invalid/me/secrets.git\t\x1b".into());
+    let form = app.sync_form.as_ref().unwrap();
+    assert_eq!(form.url.as_str(), "https://example.invalid/me/secrets.git");
+    assert!(form.err.is_empty());
     app.on_key(key(KeyCode::Tab), 30, 100);
     app.on_paste("hunter2hunter2".into());
     let shown = screen(&mut app);
@@ -2868,5 +2872,23 @@ fn a_prompt_reaches_a_running_session_as_one_paste() {
         assert_eq!(fs::read(&got).unwrap(), want, "{name}");
         shutdown_all(&mut app.sessions);
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn finish_edit_ignores_whitespace_only_prompt() {
+    let dir = std::env::temp_dir().join(format!("squad-test-blank-edit-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let temp = dir.join("edit.md");
+    fs::write(&temp, "---\ntitle: Blank\n---\n   \t  \n").unwrap();
+    let mut app = App::new(Config::default(), None);
+    let req = crate::app::prompts::EditRequest {
+        id: "blank".into(),
+        text: String::new(),
+    };
+    app.finish_edit(&req, Some(("   \t  \n".into(), temp.clone())));
+    assert!(app.message.0.contains("Empty prompt"), "{}", app.message.0);
+    assert!(!temp.exists());
     let _ = fs::remove_dir_all(&dir);
 }

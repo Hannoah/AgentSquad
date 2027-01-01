@@ -92,10 +92,16 @@ fn split_tags(v: &str) -> Vec<String> {
 }
 
 pub fn render(p: &Prompt) -> String {
+    let tags = p
+        .tags
+        .iter()
+        .map(|t| t.replace(['\r', '\n'], " "))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
         "---\ntitle: {}\ntags: {}\n---\n{}\n",
         p.title.replace(['\r', '\n'], " "),
-        p.tags.join(", "),
+        tags,
         p.body.trim_matches('\n')
     )
 }
@@ -128,6 +134,9 @@ pub fn load_all(dir: &Path) -> Result<Vec<Prompt>> {
 }
 
 pub fn load(dir: &Path, id: &str) -> Option<Prompt> {
+    if !valid_id(id) {
+        return None;
+    }
     fs::read_to_string(file(dir, id))
         .ok()
         .map(|t| parse(id, &t))
@@ -184,6 +193,9 @@ pub fn save(dir: &Path, p: &Prompt) -> Result<bool> {
 /// Delete into `.trash/`, so it can be brought back and a sync can tell a
 /// deletion from a lost folder.
 pub fn delete(dir: &Path, id: &str) -> Result<()> {
+    if !valid_id(id) {
+        bail!("Not a prompt id: {id}");
+    }
     let trash = dir.join(".trash");
     fs::create_dir_all(&trash)?;
     let to = trash.join(format!("{id}.md"));
@@ -192,11 +204,14 @@ pub fn delete(dir: &Path, id: &str) -> Result<()> {
 }
 
 pub fn deleted(dir: &Path, id: &str) -> bool {
-    dir.join(".trash").join(format!("{id}.md")).exists()
+    valid_id(id) && dir.join(".trash").join(format!("{id}.md")).exists()
 }
 
 /// Earlier versions, newest first, with the time each was replaced.
 pub fn history(dir: &Path, id: &str) -> Vec<(u64, Prompt)> {
+    if !valid_id(id) {
+        return Vec::new();
+    }
     let folder = history_dir(dir, id);
     let mut all = versions(&folder);
     all.sort_unstable_by(|a, b| b.cmp(a));

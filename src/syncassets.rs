@@ -1,6 +1,6 @@
 //! What `squad secret sync` carries besides the secrets: lessons, skills,
-//! Claude settings blocks and references, as `kind/name` entries of the same
-//! string map the secrets travel in (env keys cannot hold a `/`).
+//! Claude settings blocks, references and prompts, as `kind/name` entries of
+//! the same string map the secrets travel in (env keys cannot hold a `/`).
 
 use crate::{
     claude_settings::{self, SettingEntry, SettingVault},

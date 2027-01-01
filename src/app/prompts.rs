@@ -460,7 +460,7 @@ impl App {
         let p = prompts::parse(&request.id, &text);
         if text == request.text {
             self.set_message("Nothing changed".to_string(), Notice::Info);
-        } else if p.body.is_empty() {
+        } else if p.body.trim().is_empty() {
             self.set_message("Empty prompt; nothing saved".to_string(), Notice::Warn);
         } else {
             match prompts::dir().and_then(|d| prompts::save(&d, &p)) {

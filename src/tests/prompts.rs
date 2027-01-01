@@ -68,3 +68,23 @@ fn a_diff_marks_changed_lines() {
     let marks: Vec<char> = diff("a\nb\nc", "a\nx\nc").iter().map(|l| l.0).collect();
     assert_eq!(marks, [' ', '-', '+', ' ']);
 }
+
+#[test]
+fn tags_cannot_inject_header_lines_and_bad_ids_are_refused() {
+    let p = Prompt {
+        id: "x".into(),
+        title: "t".into(),
+        tags: vec!["a\n---\nbody".into()],
+        body: "real".into(),
+    };
+    let parsed = parse("x", &render(&p));
+    assert_eq!(parsed.body, "real");
+    assert!(!parsed.tags[0].contains('\n'));
+
+    let d = temp("bad-id");
+    assert!(load(&d, "../outside").is_none());
+    assert!(!deleted(&d, "../outside"));
+    assert!(history(&d, "../outside").is_empty());
+    assert!(delete(&d, "../outside").is_err());
+    let _ = fs::remove_dir_all(&d);
+}

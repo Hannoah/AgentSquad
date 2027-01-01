@@ -30,10 +30,10 @@
 
 ## 구조
 
-- [x] `main.rs` 모듈화: 5,300줄 단일 파일을 `app`, `config`, `input`, `session`, `sys`, `ui`, `updater`, `tests`로 분리 완료. `main.rs`를 110줄 진입점으로 축소.
-- [x] `SessionStatus` enum 도입(`Running`, `Exited(Option<u32>)`, `Error(String)`, `Stopped`) 및 상태 모델 타입화.
-- [x] `Mode` enum 하나로 모드 통합: `focus`/`sending`/`filtering`/`adding`/`show_help` 5개 불리언을 `mode: Mode`로 교체. 확인 팝업(`confirm_*`)은 데이터를 들고 있어 별도 유지. `app::run()`은 `App` 구조체와 `draw_*`, `on_*`, `key_*` 메서드로 분할 완료.
-- [x] 볼트 4종(env/skills/tools/refs) 모달 통합: `VaultModal` + `VaultKindState`로 `src/app/vault.rs`에 통합 (v0.15.39).
+- [x] `main.rs` 모듈화: 5,300줄 단일 파일을 `app`, `cli`, `config`, `input`, `session`, `sys`, `ui`, `updater`, `tests` 등으로 분리 완료. `main.rs`를 36줄 진입점으로 축소.
+- [x] `SessionStatus` enum 도입(`Running`, `Exited(u32)`, `Error(String)`; 정지 상태는 `App::sessions`의 `None`) 및 상태 모델 타입화.
+- [x] `Mode` enum 하나로 모드 통합: `focus`/`sending`/`filtering`/`adding`/`show_help` 불리언들을 `mode: Mode`로 교체(`Manager`, `Focus`, `Send`, `Filter`, `Search`, `Add`, `Help`). 확인 팝업(`confirm_*`)은 데이터를 들고 있어 별도 유지. `app::run()`은 `App` 구조체와 `draw_*`, `on_*`, `key_*` 메서드로 분할 완료.
+- [x] 볼트 모달 통합: `VaultModal` + `VaultKindState`로 `src/app/vault/`에 통합 (v0.15.39 이후 분할).
 
 ## 배포
 
@@ -48,7 +48,7 @@
 | `x`, `n`, `p`는 문서에서 빼고 동작은 유지 | 기존 손버릇을 깨지 않으면서 새 키를 안내하기 위해 |
 | 큰 리팩터링은 기능 배포와 분리 | diff가 커서 위험하고, 반응속도 요구사항과 직접 관련이 없다 |
 | 버전 표시는 TUI 사이드바 제목에 이미 있어서 추가 안 함 | 사이드바가 숨겨지는 60칸 미만과 `list`/`add` 명령 출력에는 없다. 필요해지면 추가 |
-| 볼트 4종 모달 통합 (2026-11-24 보류 → 2026-11-25 완료) | v0.15.38 시점에는 기능 배포와 분리 원칙으로 보류했다가, v0.15.39에서 `VaultModal` + `VaultKindState`로 `src/app/vault.rs`에 단일화 완료 |
+| 볼트 모달 통합 (2026-11-24 보류 → 2026-11-25 완료) | v0.15.38 시점에는 기능 배포와 분리 원칙으로 보류했다가, v0.15.39에서 `VaultModal` + `VaultKindState`로 `src/app/vault/`에 단일화 완료 |
 | `.squad/log/` 자동 이력은 삭제 없이 전량 영구 보관 (2026-11-25) | 일별 `<YYYYMMDD>-auto.md`에 전체 대화를 중복 없이 누적해 프로젝트 전체 작업 히스토리 아카이브로 사용. 추후 용량이 커지면 LLMWiki 방식으로 일괄 압축하는 전환 경로를 열어 둔다 |
 | 터미널 마우스 전달은 만들지 않음 | 얻는 것(vim, lazygit 같은 마우스 앱)보다 잃는 것이 큼: 마우스 모드 앱에서 `Shift` 없는 드래그 복사 상실, 비정상 종료 시 마우스 모드가 남아 복사가 안 되는 사고, 클릭(포커스)·가운데 버튼(매니저 복귀)·휠과의 규칙 충돌, 입력 경로 회귀 위험. 휠은 이미 전체 화면 앱에서 PageUp/PageDown으로 전달됨. 에이전트 위주 사용이라 필요가 낮음 |
 
