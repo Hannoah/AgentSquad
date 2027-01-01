@@ -298,6 +298,8 @@ pub fn test_model(m: &ModelEntry) -> Result<String, String> {
         "30",
         "--proto",
         "=http,https",
+        "--proto-redir",
+        "=http,https",
         "-H",
         "@-",
         "-w",
