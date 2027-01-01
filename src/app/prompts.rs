@@ -275,7 +275,7 @@ impl App {
                     };
                     self.edit_request = Some(EditRequest {
                         id: p.id,
-                        text: "---\ntitle: \ntags: \n---\n".into(),
+                        text: String::new(),
                     });
                 }
                 KeyCode::Char('e') => {
@@ -367,6 +367,14 @@ impl App {
             );
             return false;
         };
+        // The Enter that ends a prompt would answer an approval dialog.
+        if s.phase() == AgentPhase::NeedsInput {
+            self.set_message(
+                format!("{name} is waiting for your answer; answer it first"),
+                Notice::Warn,
+            );
+            return false;
+        }
         let bracketed = s.parser.screen().bracketed_paste();
         if clean(body).contains('\n') && !bracketed && !confirmed {
             return false;
@@ -393,13 +401,19 @@ impl App {
             return false;
         };
         let typing = v.typing;
+        if !typing && matches!(v.mode, PromptMode::List) {
+            self.add_pasted(data);
+            return true;
+        }
         let input = match &mut v.mode {
             _ if typing => Some(&mut v.query),
             PromptMode::Vars { values, at, .. } => values.get_mut(*at),
             _ => None,
         };
         if let Some(input) = input {
-            for ch in data.chars().filter(|&c| !c.is_control()) {
+            // One line: a line break becomes a space, not nothing.
+            let line = data.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ");
+            for ch in line.chars().filter(|&c| !c.is_control()) {
                 input.insert(ch);
             }
             if typing {
@@ -408,6 +422,28 @@ impl App {
             self.dirty = true;
         }
         true
+    }
+
+    /// Text pasted on the list is a new prompt, titled by its first line.
+    fn add_pasted(&mut self, data: &str) {
+        // Terminals often send a pasted line break as CR.
+        let text = clean(&data.replace("\r\n", "\n").replace('\r', "\n"));
+        let p = prompts::parse(&prompts::new_id(), &text);
+        if p.body.trim().is_empty() {
+            return;
+        }
+        let Some(v) = self.prompts.as_mut() else {
+            return;
+        };
+        self.dirty = true;
+        match prompts::save(&v.dir, &p) {
+            Ok(_) => {
+                v.query.clear();
+                v.reload(Some(&p.id));
+                self.set_message(format!("Saved {}", p.title), Notice::Info)
+            }
+            Err(e) => self.set_message(format!("{e:#}"), Notice::Error),
+        }
     }
 
     /// Take the editor's result: save it, or say why not. `done` is the text

@@ -314,7 +314,10 @@ pub fn import(dir: &Path, text: &str) -> Result<(usize, usize)> {
         }
         let id = format!("pv-{clean}");
         let existed = file(dir, &id).exists();
-        if !existed && !deleted(dir, &id) {
+        if deleted(dir, &id) {
+            continue;
+        }
+        if !existed {
             if let Some(JsonValue::Array(old)) = entry.get("history") {
                 // Newest first there; older ones get older stamps.
                 for (i, v) in old.iter().take(HISTORY_CAP).enumerate() {

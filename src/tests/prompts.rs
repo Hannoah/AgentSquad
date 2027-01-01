@@ -58,6 +58,8 @@ fn an_export_imports_once_with_its_history() {
     let p = &load_all(&d).unwrap()[0];
     assert_eq!(p.tags, ["Coding", "x"]);
     assert_eq!(history(&d, &p.id)[0].1.body, "old");
+    delete(&d, &p.id).unwrap();
+    assert_eq!(import(&d, json).unwrap(), (0, 0));
     let _ = fs::remove_dir_all(&d);
 }
 

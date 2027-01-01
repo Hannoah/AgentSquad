@@ -2784,6 +2784,12 @@ fn prompts_popup_searches_fills_variables_and_restores_a_version() {
     app.on_key(key(KeyCode::Char('d')), 30, 100);
     app.on_key(key(KeyCode::Char('y')), 30, 100);
     assert!(prompts::deleted(&dir, "p1"));
+    // Pasting on the list saves a new prompt; CR is a line break.
+    app.paste_prompts("New one\rsecond");
+    assert_eq!(
+        app.prompts.as_ref().unwrap().current().unwrap().body,
+        "New one\nsecond"
+    );
     app.on_key(key(KeyCode::Esc), 30, 100);
     assert!(app.prompts.is_none());
     let _ = fs::remove_dir_all(&dir);
@@ -2830,6 +2836,18 @@ fn a_prompt_reaches_a_running_session_as_one_paste() {
                 .is_some_and(|s| s.parser.screen().contents().contains("ready"))
         });
         app.prompts = Some(crate::app::prompts::PromptView::open(dir.join("prompts")).unwrap());
+        // An agent waiting for an answer gets nothing typed into it.
+        let s = app.sessions[0].as_mut().unwrap();
+        let asked = (s.cached_needs_input, s.last_output);
+        s.cached_needs_input = true;
+        s.last_output = None;
+        app.on_key(key(KeyCode::Enter), 24, 80);
+        if !bracketed {
+            app.on_key(key(KeyCode::Char('y')), 24, 80);
+        }
+        assert!(app.message.0.contains("waiting"), "{}", app.message.0);
+        let s = app.sessions[0].as_mut().unwrap();
+        (s.cached_needs_input, s.last_output) = asked;
         app.on_key(key(KeyCode::Enter), 24, 80);
         if !bracketed {
             assert!(

@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.88 | Prompts: 목록에 붙여넣으면 새 프롬프트로 저장(macOS/Linux), `n`은 빈 편집기. 수정: 승인 대기 중인 에이전트에는 보내지 않음, nano 자동 줄바꿈 끔, 창 편집기에 `--wait` 추가, 실패한 편집 임시 파일 보존, 변수 칸 붙여넣기 줄바꿈 유지(공백), 삭제한 프롬프트가 재가져오기로 되살아나지 않음. | 태그 `v0.15.88` 참고 |
 | v0.15.87 | 사이드바를 Assets(Skills, MCP & CLI, Claude settings)·Knowledge(Prompts, Lessons, References)·Connections(Secrets, LLM endpoints, Servers)로 나눔. 새 Prompts(`P`): 저장·검색·바로 보기·복사·세션에 보내기(`{변수}` 입력)·외부 편집기 수정·버전 30개와 diff/되돌리기, prompt-vault JSON 가져오기(`squad prompt import`), PC 간 동기화(모든 PC를 먼저 업데이트). | 태그 `v0.15.87` 참고 |
 | v0.15.86 | `squad secret sync`가 교훈, 스킬, Claude 설정, 참조 목록도 함께 암호화해 옮긴다(모든 PC를 먼저 업데이트). 작업 로그에서 등록된 비밀값·토큰을 가리고, 로그·토큰이 든 설정 파일은 본인만 읽게 하며 토큰이 든 MCP 설정은 git에서 제외한다. 업데이트 다운로드는 https만 허용. | 태그 `v0.15.86` 참고 |
 | v0.15.85 | `squad secret set KEY`에서 값을 생략하면 숨김 입력을 받는다. 8자 미만 비밀값은 전부 가린다. 동기화: 첫 push 재시도 때 암호를 다시 묻지 않고, 실패한 새 URL은 이전 URL로 되돌리며, TUI에서도 사용자 ssh 설정(core.sshCommand)을 유지한다. macOS 릴리스 스크립트 `tools/release.sh` 추가. | 태그 `v0.15.85` 참고 |

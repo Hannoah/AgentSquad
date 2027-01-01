@@ -599,7 +599,16 @@ impl App {
         let mut lines: Vec<Line> = Vec::new();
         let mut scroll = usize::from(v.scroll.get());
         match (&v.mode, v.current()) {
-            (_, None) => lines = plain("No prompts yet. Press n to write one.", dim),
+            (_, None) => {
+                let empty = if !v.items.is_empty() {
+                    "No prompt matches."
+                } else if cfg!(unix) {
+                    "No prompts yet. Paste text to save it, or press n to write one."
+                } else {
+                    "No prompts yet. Press n to write one."
+                };
+                lines = plain(empty, dim);
+            }
             (PromptMode::History { versions, sel }, Some(now)) => {
                 if let Some((secs, old)) = versions.get(*sel) {
                     let stamp = crate::ledger::utc_stamp(*secs);

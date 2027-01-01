@@ -19,7 +19,7 @@ pub fn command() -> Vec<String> {
                 if cfg!(windows) && !parts[0].contains('.') && on_path(&parts[0]) {
                     parts[0].push_str(".cmd");
                 }
-                return parts;
+                return prepared(parts);
             }
         }
     }
@@ -27,7 +27,25 @@ pub fn command() -> Vec<String> {
         let code = if cfg!(windows) { "code.cmd" } else { "code" };
         return vec![code.into(), "--wait".into()];
     }
-    vec![if cfg!(windows) { "notepad" } else { "nano" }.into()]
+    prepared(vec![if cfg!(windows) { "notepad" } else { "nano" }.into()])
+}
+
+/// Flags an editor needs here: nano (pico on macOS) must not wrap long lines,
+/// and a window editor must stay until the file is closed.
+fn prepared(mut cmd: Vec<String>) -> Vec<String> {
+    let name = Path::new(&cmd[0])
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let flag = match name.as_str() {
+        "nano" | "pico" => "-w",
+        "code" | "code-insiders" | "codium" | "cursor" | "windsurf" | "zed" | "subl" => "--wait",
+        _ => return cmd,
+    };
+    if !cmd.iter().any(|a| a == "-w" || a == "--wait") {
+        cmd.insert(1, flag.into());
+    }
+    cmd
 }
 
 fn on_path(program: &str) -> bool {
@@ -47,7 +65,11 @@ pub struct Editing {
 
 impl Editing {
     pub fn start(dir: &Path, name: &str, text: &str) -> Result<Self> {
-        let path = dir.join(format!(".edit-{name}.md"));
+        // Unique, so the text kept after a failed edit is not overwritten.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let path = dir.join(format!(".edit-{name}-{stamp:x}.md"));
         atomic_write_bytes(&path, text.as_bytes(), true)?;
         let cmd = command();
         let (program, args) = cmd.split_first().ok_or_else(|| anyhow!("No editor"))?;
@@ -68,5 +90,17 @@ impl Editing {
         let text = fs::read_to_string(&self.path)
             .with_context(|| format!("Cannot read {}", self.path.display()))?;
         Ok((text, self.path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn editors_get_the_flags_they_need() {
+        let of = |c: &[&str]| super::prepared(c.iter().map(|s| s.to_string()).collect());
+        assert_eq!(of(&["/usr/bin/nano"]), ["/usr/bin/nano", "-w"]);
+        assert_eq!(of(&["code"]), ["code", "--wait"]);
+        assert_eq!(of(&["code", "-w"]), ["code", "-w"]);
+        assert_eq!(of(&["vim"]), ["vim"]);
     }
 }
