@@ -2636,7 +2636,10 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
                 let _ = execute!(terminal.backend_mut(), crossterm::terminal::SetTitle(&now));
                 title = now;
             }
-            let _ = terminal.backend_mut().write_all(b"\x1b[?2026h");
+            // The cursor is hidden while cells are written, or it visibly hops
+            // along them where 2026 is ignored (macOS Terminal). The draw
+            // shows it again at the input position.
+            let _ = terminal.backend_mut().write_all(b"\x1b[?2026h\x1b[?25l");
             terminal.draw(|f| app.draw(f))?;
             let backend = terminal.backend_mut();
             let _ = backend.write_all(b"\x1b[?2026l");

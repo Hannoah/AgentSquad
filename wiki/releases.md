@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.90 | 에이전트가 출력하는 동안 커서가 화면 곳곳을 찍고 돌아오던 것 수정(macOS 기본 터미널처럼 화면 동기화 신호를 무시하는 터미널): 그리는 동안 커서를 숨김. | 태그 `v0.15.90` 참고 |
 | v0.15.89 | 화면 이상 추적용 기록: `AGENTSQUAD_CAPTURE=1 squad`로 켜면 세션 출력과 화면 크기 변경을 설정 폴더의 `capture/`에 저장(파일당 20MB와 이전 1개, 가림 처리 없음). 기본은 꺼짐. | 태그 `v0.15.89` 참고 |
 | v0.15.88 | Prompts: 목록에 붙여넣으면 새 프롬프트로 저장(macOS/Linux), `n`은 빈 편집기. 수정: 승인 대기 중인 에이전트에는 보내지 않음, nano 자동 줄바꿈 끔, 창 편집기에 `--wait` 추가, 실패한 편집 임시 파일 보존, 변수 칸 붙여넣기 줄바꿈 유지(공백), 삭제한 프롬프트가 재가져오기로 되살아나지 않음. | 태그 `v0.15.88` 참고 |
 | v0.15.87 | 사이드바를 Assets(Skills, MCP & CLI, Claude settings)·Knowledge(Prompts, Lessons, References)·Connections(Secrets, LLM endpoints, Servers)로 나눔. 새 Prompts(`P`): 저장·검색·바로 보기·복사·세션에 보내기(`{변수}` 입력)·외부 편집기 수정·버전 30개와 diff/되돌리기, prompt-vault JSON 가져오기(`squad prompt import`), PC 간 동기화(모든 PC를 먼저 업데이트). | 태그 `v0.15.87` 참고 |
