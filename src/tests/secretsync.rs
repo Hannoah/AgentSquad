@@ -167,3 +167,45 @@ fn propagate_moves_only_projects_still_holding_the_old_value() {
     assert_eq!(read_dotenv(old)["K"], "after");
     assert_eq!(read_dotenv(own)["K"], "mine");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_refused_first_push_asks_for_the_new_password_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("refused-push");
+    let a = w.pc("a");
+    set(&a, &[("K", "v")]);
+    let hook = w.root.join("remote.git/hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut asked = 0;
+    let result = sync(&a, Some(&w.url), None, &mut |_| {
+        asked += 1;
+        Ok(PASSWORD.into())
+    });
+    assert!(result.is_err());
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn a_url_that_does_not_work_keeps_the_old_one() {
+    let w = World::new("bad-url");
+    let a = w.pc("a");
+    set(&a, &[("K", "v")]);
+    w.sync(&a, None).unwrap();
+    let bad = w.root.join("nowhere.git").display().to_string();
+    assert!(sync(&a, Some(&bad), None, &mut |_| Ok(PASSWORD.into())).is_err());
+    sync(&a, None, None, &mut |_| bail!("asked again")).unwrap();
+}
+
+#[test]
+fn batch_ssh_keeps_the_users_command() {
+    assert_eq!(batch_ssh(None, false).unwrap(), "ssh -o BatchMode=yes");
+    assert_eq!(batch_ssh(None, true), None);
+    assert_eq!(
+        batch_ssh(Some("ssh -i k"), false).unwrap(),
+        "ssh -i k -o BatchMode=yes"
+    );
+    assert!(batch_ssh(Some("\"C:/Open SSH/ssh.exe\" -i k"), false).is_some());
+    assert_eq!(batch_ssh(Some("plink -batch"), false), None);
+}

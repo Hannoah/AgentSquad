@@ -15,6 +15,14 @@ Whenever a feature, bug fix, or code change is completed and verified, **always*
 powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Summary "<short English summary>" -Notes "<Korean summary for wiki/releases.md>"
 ```
 
+On macOS (no PowerShell needed):
+
+```bash
+tools/release.sh -s "<short English summary>" -n "<Korean summary for wiki/releases.md>"
+```
+
+It does the same steps, checks the Windows target with clippy and installs to `~/.local/bin/squad`.
+
 What `tools\release.ps1` does automatically:
 1. Increments the version in `Cargo.toml`, `Cargo.lock`, `README.md`, and prepends a row to `wiki/releases.md`.
 2. Runs `cargo fmt`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`, and `cargo build --release --locked`.

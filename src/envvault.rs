@@ -93,7 +93,8 @@ pub fn mask_value(val: &str) -> String {
         .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
         .collect();
     let chars: Vec<char> = single.chars().collect();
-    if chars.len() <= 4 {
+    // Four shown characters must stay the smaller part.
+    if chars.len() < 8 {
         return "••••".to_string();
     }
     let head: String = chars[..2].iter().collect();

@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.84 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.85 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.84
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.85
 ```
 
 To install elsewhere:
@@ -250,7 +250,7 @@ other keyboard layouts, use that setting or `Ctrl+Q` then the digit.
 squad                                                              Open the manager
 squad add [<path>] [--kind agent|service] [--autostart] [--restart-on-crash] [--ledger] [--create] [--under <commander>] [--env KEY] [--skill NAME] [--tool NAME] [--ref NAME] [-- command args...]
                                                                    Register a project (path optional for services)
-squad secret <list|set KEY VAL|remove KEY|apply <proj>|unapply <proj> KEY...|sync [URL] [--mine|--theirs]>
+squad secret <list|set KEY [VAL]|remove KEY|apply <proj>|unapply <proj> KEY...|sync [URL] [--mine|--theirs]>
                                                                    Manage shared env vars and project .env
 squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply <proj> [NAME...] [--force]|unapply <proj> NAME...>
                                                                    Manage shared skills (.agents/skills + .claude/skills)

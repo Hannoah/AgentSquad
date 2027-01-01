@@ -1013,7 +1013,7 @@ Usage:
                                                      Register project (path optional for services;
                                                      --create makes folder, --env/--skill/--tool/--ref attach items,
                                                      --restart-on-crash restarts a crashed service a few times)
-  squad secret <list|set KEY VAL|remove KEY|apply proj|unapply proj KEY...|sync [URL]>
+  squad secret <list|set KEY [VAL]|remove KEY|apply proj|unapply proj KEY...|sync [URL]>
                                                      Manage secrets, apply to .env, sync across PCs
   squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply proj|unapply proj NAME...>
                                                      Manage shared skills (.agents/skills + .claude/skills)

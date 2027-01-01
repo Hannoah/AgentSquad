@@ -469,13 +469,13 @@ fn report_env_propagation(
 
 fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
     const USAGE: &str =
-        "Usage: squad secret <list | set KEY VALUE | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
+        "Usage: squad secret <list | set KEY [VALUE] | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let vault = envvault::load_env()?;
             if vault.vars.is_empty() {
                 println!("No secrets registered.");
-                println!("Add one with: squad secret set KEY VALUE");
+                println!("Add one with: squad secret set KEY");
                 return Ok(());
             }
             for e in &vault.vars {
@@ -485,10 +485,21 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
         }
         Some("set") => {
             let key = args.get(1).context(USAGE)?;
-            let value = args.get(2).context(USAGE)?;
+            // Typed at a hidden prompt, a value stays out of shell history and `ps`.
+            let value = match args.get(2) {
+                Some(v) => v.clone(),
+                None => {
+                    let key = envvault::validate_env_key(key).map_err(anyhow::Error::msg)?;
+                    let v = secretsync::read_password(&format!("Value for {key}"))?;
+                    if v.is_empty() {
+                        bail!("No value typed; nothing was saved");
+                    }
+                    v
+                }
+            };
             let mut vault = envvault::load_env()?;
             let inserted =
-                envvault::upsert_env(&mut vault, key, value).map_err(anyhow::Error::msg)?;
+                envvault::upsert_env(&mut vault, key, &value).map_err(anyhow::Error::msg)?;
             envvault::save_env(&vault)?;
             let action = if inserted { "Registered" } else { "Updated" };
             println!("{action} secret {}", key.trim());

@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.85 | `squad secret set KEY`에서 값을 생략하면 숨김 입력을 받는다. 8자 미만 비밀값은 전부 가린다. 동기화: 첫 push 재시도 때 암호를 다시 묻지 않고, 실패한 새 URL은 이전 URL로 되돌리며, TUI에서도 사용자 ssh 설정(core.sshCommand)을 유지한다. macOS 릴리스 스크립트 `tools/release.sh` 추가. | 태그 `v0.15.85` 참고 |
 | v0.15.84 | 환경 변수 볼트를 `Secrets`로, `LLM models`를 `LLM endpoints`로 이름 변경(`squad secret`, 기존 `squad env`도 동작). 사이드바를 Development Assets·Settings·Management로 분리. 앱에서 동기화 연결 안내(새 시크릿 저장 시 제안, `E` 화면의 `s`), 충돌 시 `m`/`t`로 선택. | 태그 `v0.15.84` 참고 |
 | v0.15.83 | `squad env sync [URL] [--mine|--theirs]` 추가: 공유 환경 변수 볼트를 비공개 Git 저장소에 암호화해(Argon2id, XChaCha20-Poly1305) 올려 PC 간에 동기화한다. 실행하지 않으면 기존 동작 그대로. 이전 값을 가진 프로젝트 .env만 새 값으로 바꾼다. 새 의존성 argon2, chacha20poly1305, getrandom. | 태그 `v0.15.83` 참고 |
 | v0.15.82 | 의존성 갱신(anyhow 1.0.105, libc 0.2.192, serde 1.0.230, toml 1.2.3)과 GitHub Actions 갱신(install-action 2.91.5, SignPath 3.3, attest-build-provenance 4.2.2), 붙여넣기 e2e 테스트의 대기 시간 수정. 시스템이 바쁠 때 실패한 사용자 statusline 명령이 cmd로 한 번 더 실행될 수 있던 문제 수정. v0.15.81은 macOS 러너를 배정받지 못해 GitHub Release가 없으며 그 변경은 이 버전에 모두 포함됨 | 태그 `v0.15.82` 참고 |

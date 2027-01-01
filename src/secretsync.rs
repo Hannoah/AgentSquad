@@ -239,12 +239,45 @@ fn merge(
     }
 }
 
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+}
+
+/// The ssh command git would use here, if the user chose one.
+fn user_ssh_command(repo: &Path) -> Option<String> {
+    if env_set("GIT_SSH_COMMAND") {
+        return std::env::var("GIT_SSH_COMMAND").ok();
+    }
+    let out = crate::updater::quiet("git")
+        .args(["config", "--get", "core.sshCommand"])
+        .current_dir(repo)
+        .output()
+        .ok()?;
+    Some(text(out.stdout)).filter(|s| !s.is_empty())
+}
+
+/// The `GIT_SSH_COMMAND` that keeps ssh from prompting without dropping the
+/// user's own options. None leaves their setup alone (plink, `GIT_SSH`).
+fn batch_ssh(user: Option<&str>, git_ssh: bool) -> Option<String> {
+    let Some(cmd) = user else {
+        return (!git_ssh).then(|| "ssh -o BatchMode=yes".into());
+    };
+    let program = match cmd.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => cmd.split_whitespace().next(),
+    }?;
+    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    matches!(name.as_str(), "ssh" | "ssh.exe").then(|| format!("{cmd} -o BatchMode=yes"))
+}
+
 fn run_git(repo: &Path, args: &[&str]) -> Result<Output> {
     let mut cmd = Command::new("git");
     if NEVER_PROMPT.get() {
         cmd.stdin(std::process::Stdio::null())
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+            .env("GIT_TERMINAL_PROMPT", "0");
+        if let Some(ssh) = batch_ssh(user_ssh_command(repo).as_deref(), env_set("GIT_SSH")) {
+            cmd.env("GIT_SSH_COMMAND", ssh);
+        }
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     }
@@ -334,6 +367,34 @@ pub fn sync(
     prefer: Option<Prefer>,
     ask: &mut dyn FnMut(bool) -> Result<String>,
 ) -> Result<Changes> {
+    let repo = env_file.with_file_name("secret-sync").join("repo");
+    let previous = url.and_then(|_| origin(&repo));
+    let result = sync_repo(env_file, url, prefer, ask);
+    // A new URL that did not work must not replace the one that does. After a
+    // conflict it stays: the next run is meant for that repository.
+    if let (Some(previous), Err(e)) = (previous, &result) {
+        if !e.is::<Conflict>() {
+            git(&repo, &["remote", "set-url", "origin", &previous])?;
+        }
+    }
+    result
+}
+
+fn origin(repo: &Path) -> Option<String> {
+    if !repo.join(".git").exists() {
+        return None;
+    }
+    git(repo, &["config", "--get", "remote.origin.url"])
+        .ok()
+        .map(text)
+}
+
+fn sync_repo(
+    env_file: &Path,
+    url: Option<&str>,
+    prefer: Option<Prefer>,
+    ask: &mut dyn FnMut(bool) -> Result<String>,
+) -> Result<Changes> {
     let dir = env_file.with_file_name("secret-sync");
     let repo = dir.join("repo");
     let key_file = dir.join("key");
@@ -351,6 +412,8 @@ pub fn sync(
     let synced = fs::read_to_string(&synced_file).ok();
 
     let mut attempt = 0;
+    // A new password was typed in this run; a retry must not ask for it again.
+    let mut created = false;
     let (merged, head) = loop {
         attempt += 1;
         let remote = fetch(&repo)?;
@@ -377,11 +440,14 @@ pub fn sync(
                 open(key.as_ref().context("No key")?, &data)?
             }
             None => {
-                let password = ask(true)?;
-                if password.chars().count() < MIN_PASSWORD {
-                    bail!("Use a password of at least {MIN_PASSWORD} characters");
+                if !created {
+                    let password = ask(true)?;
+                    if password.chars().count() < MIN_PASSWORD {
+                        bail!("Use a password of at least {MIN_PASSWORD} characters");
+                    }
+                    key = Some(derive(&password, random()?)?);
+                    created = true;
                 }
-                key = Some(derive(&password, random()?)?);
                 Vars::new()
             }
         };
@@ -444,9 +510,10 @@ pub fn sync(
 pub fn read_password(label: &str) -> Result<String> {
     use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
     use std::io::Write;
+    // Raw before the label: nothing typed or pasted at it gets echoed.
+    crossterm::terminal::enable_raw_mode().context("A terminal is needed to type the password")?;
     eprint!("{label}: ");
     std::io::stderr().flush()?;
-    crossterm::terminal::enable_raw_mode().context("A terminal is needed to type the password")?;
     let mut out = String::new();
     let result = loop {
         match read() {

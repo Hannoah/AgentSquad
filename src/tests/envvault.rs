@@ -27,6 +27,8 @@ fn vault_roundtrip_upsert_remove_and_mask() {
     let loaded = load_env_from(&path).unwrap();
     assert_eq!(loaded, vault);
     assert_eq!(mask_value("abcd"), "••••");
+    assert_eq!(mask_value("abcdefg"), "••••");
+    assert_eq!(mask_value("abcdefgh"), "ab••••gh");
     assert_eq!(mask_value("sk-updated99"), "sk••••99");
 
     assert!(remove_env(&mut vault, "SHORT"));
