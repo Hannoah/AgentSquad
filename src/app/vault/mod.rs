@@ -172,6 +172,7 @@ pub(crate) enum VaultKindState {
         editor: Option<SkillEditor>,
     },
     Tool {
+        only: Option<ToolKind>,
         project_state: ProjectTools,
         editor: Option<ToolEditor>,
     },
@@ -232,8 +233,31 @@ impl VaultModal {
         matches!(self.kind, VaultKindState::Skill { .. })
     }
 
-    pub(crate) fn is_tool(&self) -> bool {
-        matches!(self.kind, VaultKindState::Tool { .. })
+    pub(crate) fn is_mcp(&self) -> bool {
+        matches!(
+            self.kind,
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn is_cli(&self) -> bool {
+        matches!(
+            self.kind,
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn tool_only(&self) -> Option<ToolKind> {
+        match self.kind {
+            VaultKindState::Tool { only, .. } => only,
+            _ => None,
+        }
     }
 
     pub(crate) fn is_ref(&self) -> bool {
@@ -283,7 +307,14 @@ impl VaultModal {
         match &mut self.kind {
             VaultKindState::Env { editor, .. } => *editor = Some(EnvEditor::blank()),
             VaultKindState::Skill { editor, .. } => *editor = Some(SkillEditor::blank()),
-            VaultKindState::Tool { editor, .. } => *editor = Some(ToolEditor::blank()),
+            VaultKindState::Tool { only, editor, .. } => {
+                let mut ed = ToolEditor::blank();
+                if let Some(k) = *only {
+                    ed.kind = k;
+                    ed.field = 1;
+                }
+                *editor = Some(ed);
+            }
             VaultKindState::Ref { editor, .. } => *editor = Some(RefEditor::blank()),
             VaultKindState::Model { editor, .. } => *editor = Some(ModelEditor::blank()),
             VaultKindState::Server { editor } => *editor = Some(EnvEditor::blank()),
@@ -392,7 +423,13 @@ impl VaultModal {
         match &self.kind {
             VaultKindState::Env { .. } => 5,
             VaultKindState::Skill { .. } => 6,
-            VaultKindState::Tool { .. } => 7,
+            VaultKindState::Tool { only, .. } => {
+                if only.is_some() {
+                    6
+                } else {
+                    7
+                }
+            }
             VaultKindState::Ref { .. } => 6,
             VaultKindState::Model { .. } => 8,
             VaultKindState::Server { .. } | VaultKindState::Setting { .. } => 5,
@@ -403,6 +440,10 @@ impl VaultModal {
         match &self.kind {
             VaultKindState::Env { .. } => 'E',
             VaultKindState::Skill { .. } => 'K',
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => 'I',
             VaultKindState::Tool { .. } => 'T',
             VaultKindState::Ref { .. } => 'R',
             VaultKindState::Model { .. } => 'O',
@@ -415,6 +456,14 @@ impl VaultModal {
         match &self.kind {
             VaultKindState::Env { .. } => "secret",
             VaultKindState::Skill { .. } => "skill",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            } => "MCP server",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => "CLI command",
             VaultKindState::Tool { .. } => "tool",
             VaultKindState::Ref { .. } => "reference",
             VaultKindState::Model { .. } => "endpoint",
@@ -427,6 +476,14 @@ impl VaultModal {
         match &self.kind {
             VaultKindState::Env { .. } => "secret",
             VaultKindState::Skill { .. } => "skill",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            } => "MCP server",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => "CLI command",
             VaultKindState::Tool { .. } => "tool",
             VaultKindState::Ref { .. } => "reference",
             VaultKindState::Model { .. } => "endpoint",
@@ -439,6 +496,14 @@ impl VaultModal {
         match &self.kind {
             VaultKindState::Env { .. } => "write .env",
             VaultKindState::Skill { .. } => "sync skills",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            } => "sync MCP",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => "sync CLI",
             VaultKindState::Tool { .. } => "sync tools",
             VaultKindState::Ref { .. } => "sync refs",
             VaultKindState::Model { .. } => "write .env",
@@ -453,6 +518,14 @@ impl VaultModal {
             VaultKindState::Skill { .. } => {
                 "  No shared skills registered yet. Press a to add one."
             }
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            } => "  No MCP servers registered yet. Press a to add one.",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => "  No CLI commands registered yet. Press a to add one.",
             VaultKindState::Tool { .. } => {
                 "  No shared tools registered yet. Press a to add an MCP or CLI tool."
             }
@@ -477,6 +550,14 @@ impl VaultModal {
             VaultKindState::Skill { .. } => {
                 "Applies to .agents/skills + .claude/skills (agy, claude, muse, codex)"
             }
+            VaultKindState::Tool {
+                only: Some(ToolKind::Mcp),
+                ..
+            } => "Syncs .mcp.json + .agents/mcp_config.json + .codex/config.toml",
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => "Writes .squad/TOOLS.md so agents know how to call it",
             VaultKindState::Tool { .. } => {
                 "MCP syncs .mcp.json + .agents/mcp_config.json + .codex/config.toml; CLI writes .squad/TOOLS.md"
             }
@@ -514,16 +595,6 @@ impl VaultModal {
     }
 
     #[cfg(test)]
-    pub(crate) fn tool_kind(&self) -> Option<ToolKind> {
-        match &self.kind {
-            VaultKindState::Tool {
-                editor: Some(ed), ..
-            } => Some(ed.kind),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) fn ref_field(&self) -> Option<usize> {
         match &self.kind {
             VaultKindState::Ref {
@@ -539,6 +610,29 @@ impl VaultModal {
             VaultKindState::Ref { project_state, .. } => Some(project_state),
             _ => None,
         }
+    }
+}
+
+/// Single source of truth for vault modal tabs (both rendering and click hit-testing).
+pub(super) fn vault_tabs(target: VaultTarget) -> &'static [(&'static str, usize)] {
+    if target == VaultTarget::AddForm {
+        &[
+            ("E:Secrets", 0),
+            ("K:Skills", 1),
+            ("T:Tools", 2),
+            ("R:Refs", 3),
+        ]
+    } else {
+        &[
+            ("E:Secrets", 0),
+            ("K:Skills", 1),
+            ("T:MCP", 2),
+            ("I:CLI", 3),
+            ("R:Refs", 4),
+            ("O:Endpoints", 5),
+            ("V:Srv", 6),
+            ("C:Settings", 7),
+        ]
     }
 }
 

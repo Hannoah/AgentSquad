@@ -461,7 +461,7 @@ impl App {
                 self.open_skill_modal(VaultTarget::AddForm);
             }
             KeyCode::Char(' ') if self.add.field == 7 => {
-                self.open_tool_modal(VaultTarget::AddForm);
+                self.open_tool_modal(VaultTarget::AddForm, None);
             }
             KeyCode::Char(' ') if self.add.field == 8 => {
                 self.open_ref_modal(VaultTarget::AddForm);
@@ -838,7 +838,12 @@ impl App {
             KeyCode::Char('N') => self.show_notifications = true,
             KeyCode::Char('E') => self.open_env_modal(self.selected_vault_target()),
             KeyCode::Char('K') => self.open_skill_modal(self.selected_vault_target()),
-            KeyCode::Char('T') => self.open_tool_modal(self.selected_vault_target()),
+            KeyCode::Char('T') => {
+                self.open_tool_modal(self.selected_vault_target(), Some(ToolKind::Mcp))
+            }
+            KeyCode::Char('I') => {
+                self.open_tool_modal(self.selected_vault_target(), Some(ToolKind::Cli))
+            }
             KeyCode::Char('R') => self.open_ref_modal(self.selected_vault_target()),
             KeyCode::Char('L') => self.open_lessons(),
             KeyCode::Char('P') => self.open_prompts(),

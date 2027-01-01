@@ -58,7 +58,7 @@ impl App {
         ));
     }
 
-    pub(crate) fn open_tool_modal(&mut self, target: VaultTarget) {
+    pub(crate) fn open_tool_modal(&mut self, target: VaultTarget, only: Option<ToolKind>) {
         if let Ok(fresh) = tools::load_tools() {
             self.tools_vault = fresh;
         }
@@ -66,16 +66,42 @@ impl App {
             .target_dir(target)
             .map(|dir| tools::read_project_tools(&dir, &self.tools_vault))
             .unwrap_or_default();
+        let allowed = |name: &str| {
+            only.is_none_or(|k| {
+                self.tools_vault
+                    .tools
+                    .iter()
+                    .any(|t| t.name == name && t.kind == k)
+            })
+        };
         let picked = match target {
             VaultTarget::AddForm => self.add.tools.clone(),
-            VaultTarget::Project(_) => project_state.vault_state.keys().cloned().collect(),
+            VaultTarget::Project(_) => project_state
+                .vault_state
+                .keys()
+                .filter(|k| allowed(k))
+                .cloned()
+                .collect(),
             VaultTarget::VaultOnly => BTreeSet::new(),
         };
-        let editor = self.tools_vault.tools.is_empty().then(ToolEditor::blank);
+        let has_any = self
+            .tools_vault
+            .tools
+            .iter()
+            .any(|t| only.is_none_or(|k| t.kind == k));
+        let editor = (!has_any).then(|| {
+            let mut ed = ToolEditor::blank();
+            if let Some(k) = only {
+                ed.kind = k;
+                ed.field = 1;
+            }
+            ed
+        });
         self.vault_modal = Some(VaultModal::new(
             target,
             picked,
             VaultKindState::Tool {
+                only,
                 project_state,
                 editor,
             },
@@ -252,13 +278,18 @@ impl App {
     pub(crate) fn vault_filtered_indices(&self, modal: &VaultModal) -> Vec<usize> {
         let len = self.vault_len(&modal.kind);
         let q = modal.filter.as_str().trim().to_lowercase();
-        if q.is_empty() {
-            return (0..len).collect();
-        }
+        let only_tool = modal.tool_only();
         (0..len)
             .filter(|&i| {
-                self.vault_entry_name(&modal.kind, i)
-                    .is_some_and(|n| n.to_lowercase().contains(&q))
+                if let Some(k) = only_tool {
+                    if self.tools_vault.tools.get(i).is_none_or(|t| t.kind != k) {
+                        return false;
+                    }
+                }
+                q.is_empty()
+                    || self
+                        .vault_entry_name(&modal.kind, i)
+                        .is_some_and(|n| n.to_lowercase().contains(&q))
             })
             .collect()
     }
@@ -280,7 +311,7 @@ impl App {
             match dest % 4 {
                 0 => self.open_env_modal(VaultTarget::AddForm),
                 1 => self.open_skill_modal(VaultTarget::AddForm),
-                2 => self.open_tool_modal(VaultTarget::AddForm),
+                2 => self.open_tool_modal(VaultTarget::AddForm, None),
                 _ => self.open_ref_modal(VaultTarget::AddForm),
             }
             return true;
@@ -290,13 +321,14 @@ impl App {
         } else {
             modal.target
         };
-        match dest % 7 {
+        match dest % 8 {
             0 => self.open_env_modal(target),
             1 => self.open_skill_modal(target),
-            2 => self.open_tool_modal(target),
-            3 => self.open_ref_modal(target),
-            4 => self.open_model_modal(target),
-            5 => self.open_server_modal(),
+            2 => self.open_tool_modal(target, Some(ToolKind::Mcp)),
+            3 => self.open_tool_modal(target, Some(ToolKind::Cli)),
+            4 => self.open_ref_modal(target),
+            5 => self.open_model_modal(target),
+            6 => self.open_server_modal(),
             _ => self.open_setting_modal(target),
         }
         true
@@ -306,16 +338,20 @@ impl App {
         let count = if modal.target == VaultTarget::AddForm {
             4
         } else {
-            7
+            8
         };
         let cur = match &modal.kind {
             VaultKindState::Env { .. } => 0,
             VaultKindState::Skill { .. } => 1,
+            VaultKindState::Tool {
+                only: Some(ToolKind::Cli),
+                ..
+            } => 3,
             VaultKindState::Tool { .. } => 2,
-            VaultKindState::Ref { .. } => 3,
-            VaultKindState::Model { .. } => 4,
-            VaultKindState::Server { .. } => 5,
-            VaultKindState::Setting { .. } => 6,
+            VaultKindState::Ref { .. } => 4,
+            VaultKindState::Model { .. } => 5,
+            VaultKindState::Server { .. } => 6,
+            VaultKindState::Setting { .. } => 7,
         };
         let next = if forward {
             (cur + 1) % count
@@ -373,21 +409,8 @@ impl App {
         }
         let inner = popup.inner(ratatui::layout::Margin::new(1, 1));
         if !modal.has_editor() && inner.height >= 5 && m.row == inner.y {
-            let labels: &[(&str, usize)] = if modal.target == VaultTarget::AddForm {
-                &[("E:Env", 0), ("K:Skills", 1), ("T:Tools", 2), ("R:Refs", 3)]
-            } else {
-                &[
-                    ("E:Env", 0),
-                    ("K:Skills", 1),
-                    ("T:Tools", 2),
-                    ("R:Refs", 3),
-                    ("O:Models", 4),
-                    ("V:Srv", 5),
-                    ("C:Settings", 6),
-                ]
-            };
             let mut x = inner.x + 1;
-            for &(lbl, idx) in labels {
+            for &(lbl, idx) in vault_tabs(modal.target) {
                 let w = lbl.len() as u16;
                 if m.column >= x && m.column < x + w {
                     self.switch_vault_tab_to(modal, idx);
@@ -504,17 +527,19 @@ impl App {
             }
             KeyCode::Esc => return false,
             KeyCode::Char(c) if c == modal.close_hotkey() => return false,
-            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'R' | 'O' | 'V' | 'C'))
-                if !(modal.target == VaultTarget::AddForm && matches!(c, 'O' | 'V' | 'C')) =>
+            KeyCode::Char(c @ ('E' | 'K' | 'T' | 'I' | 'R' | 'O' | 'V' | 'C'))
+                if !(modal.target == VaultTarget::AddForm
+                    && matches!(c, 'I' | 'O' | 'V' | 'C')) =>
             {
                 let dest = match c {
                     'E' => 0,
                     'K' => 1,
                     'T' => 2,
-                    'R' => 3,
-                    'O' => 4,
-                    'V' => 5,
-                    _ => 6,
+                    'I' => 3,
+                    'R' => 4,
+                    'O' => 5,
+                    'V' => 6,
+                    _ => 7,
                 };
                 let owned = std::mem::replace(
                     modal,
@@ -661,7 +686,7 @@ impl App {
                     Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
                 }
             }
-            VaultKindState::Tool { .. } => {
+            VaultKindState::Tool { only, .. } => {
                 let mut next_vault = self.tools_vault.clone();
                 tools::remove_tool(&mut next_vault, target_name);
                 match tools::save_tools(&next_vault) {
@@ -670,9 +695,13 @@ impl App {
                         modal.picked.remove(target_name);
                         modal.initial_picked.remove(target_name);
                         self.add.tools.remove(target_name);
-                        modal.sel = modal
-                            .sel
-                            .min(self.tools_vault.tools.len().saturating_sub(1));
+                        let count = self
+                            .tools_vault
+                            .tools
+                            .iter()
+                            .filter(|t| only.is_none_or(|k| t.kind == k))
+                            .count();
+                        modal.sel = modal.sel.min(count.saturating_sub(1));
                     }
                     Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
                 }
@@ -925,11 +954,35 @@ impl App {
                 }
             },
             VaultKindState::Tool {
-                editor: Some(ed), ..
+                only,
+                editor: Some(ed),
+                ..
             } => match k.code {
-                KeyCode::Tab | KeyCode::Down => ed.field = (ed.field + 1) % 4,
-                KeyCode::BackTab | KeyCode::Up => ed.field = (ed.field + 3) % 4,
-                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if ed.field == 0 => {
+                KeyCode::Tab | KeyCode::Down => {
+                    ed.field = if only.is_some() {
+                        if ed.field >= 3 || ed.field == 0 {
+                            1
+                        } else {
+                            ed.field + 1
+                        }
+                    } else {
+                        (ed.field + 1) % 4
+                    };
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    ed.field = if only.is_some() {
+                        if ed.field <= 1 {
+                            3
+                        } else {
+                            ed.field - 1
+                        }
+                    } else {
+                        (ed.field + 3) % 4
+                    };
+                }
+                KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                    if ed.field == 0 && only.is_none() =>
+                {
                     ed.kind = ed.kind.toggled();
                     ed.err.clear();
                 }

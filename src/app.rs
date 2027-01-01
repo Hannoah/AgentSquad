@@ -983,9 +983,9 @@ pub(crate) struct App {
     pub(crate) help_max_scroll: std::cell::Cell<u16>,
     pub(crate) show_notifications: bool,
     /// Arrow keys past the last project land on the Management rows:
-    /// `0` = Memory monitor, `1` = Secrets, `2` = Skills, `3` = MCP & CLI,
+    /// `0` = Memory monitor, `1` = Secrets, `2` = Skills, `3` = MCP Servers,
     /// `4` = References, `5` = Lessons, `6` = LLM endpoints, `7` = Servers,
-    /// `8` = Claude settings, `9` = Prompts.
+    /// `8` = Claude settings, `9` = Prompts, `10` = CLI Commands.
     pub(crate) mgmt_sel: Option<usize>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,

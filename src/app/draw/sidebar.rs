@@ -268,7 +268,7 @@ impl App {
                 0 => self.procs.is_some(),
                 1 => self.vault_modal.as_ref().is_some_and(VaultModal::is_env),
                 2 => self.vault_modal.as_ref().is_some_and(VaultModal::is_skill),
-                3 => self.vault_modal.as_ref().is_some_and(VaultModal::is_tool),
+                3 => self.vault_modal.as_ref().is_some_and(VaultModal::is_mcp),
                 4 => self.vault_modal.as_ref().is_some_and(VaultModal::is_ref),
                 5 => self.history.as_ref().is_some_and(|h| h.kind == "Lessons"),
                 6 => self.vault_modal.as_ref().is_some_and(VaultModal::is_model),
@@ -278,6 +278,7 @@ impl App {
                     .as_ref()
                     .is_some_and(VaultModal::is_setting),
                 9 => self.prompts.is_some(),
+                10 => self.vault_modal.as_ref().is_some_and(VaultModal::is_cli),
                 _ => false,
             };
             if self.mgmt_sel == Some(item.idx) {

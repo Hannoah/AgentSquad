@@ -882,8 +882,9 @@ impl App {
             .map_or(VaultTarget::VaultOnly, VaultTarget::Project)
     }
 
-    /// Open Management row `m`: `0` Memory monitor, `1` Environment Variable, `2` Skills,
-    /// `3` Tools, `4` References, `5` Lessons, `6` LLM models, `7` Servers, `8` Claude settings, `9` Prompts (scoped to the selected project, or vault-only when none exist).
+    /// Open Management row `m`: `0` Memory monitor, `1` Secrets, `2` Skills,
+    /// `3` MCP Servers, `4` References, `5` Lessons, `6` LLM endpoints, `7` Servers,
+    /// `8` Claude settings, `9` Prompts, `10` CLI Commands.
     pub(super) fn open_mgmt(&mut self, m: usize) {
         self.mode = Mode::Manager;
         let target = self.selected_vault_target();
@@ -891,13 +892,14 @@ impl App {
             0 => self.open_procs(),
             1 => self.open_env_modal(target),
             2 => self.open_skill_modal(target),
-            3 => self.open_tool_modal(target),
+            3 => self.open_tool_modal(target, Some(ToolKind::Mcp)),
             4 => self.open_ref_modal(target),
             5 => self.open_lessons(),
             6 => self.open_model_modal(target),
             7 => self.open_server_modal(),
             8 => self.open_setting_modal(target),
             9 => self.open_prompts(),
+            10 => self.open_tool_modal(target, Some(ToolKind::Cli)),
             _ => {}
         }
     }
@@ -1168,7 +1170,8 @@ impl App {
             'C' => self.open_setting_modal(target),
             'E' => self.open_env_modal(target),
             'K' => self.open_skill_modal(target),
-            'T' => self.open_tool_modal(target),
+            'T' => self.open_tool_modal(target, Some(ToolKind::Mcp)),
+            'I' => self.open_tool_modal(target, Some(ToolKind::Cli)),
             'R' => self.open_ref_modal(target),
             'h' => self.open_history(),
             'u' => self.begin_set_superior(pi),

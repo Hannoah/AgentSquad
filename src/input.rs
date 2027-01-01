@@ -356,8 +356,9 @@ pub const MODELS_ROW: usize = usize::MAX - 6;
 pub const SERVERS_ROW: usize = usize::MAX - 7;
 pub const SETTINGS_ROW: usize = usize::MAX - 8;
 pub const PROMPTS_ROW: usize = usize::MAX - 9;
+pub const CLI_ROW: usize = usize::MAX - 10;
 
-/// Map a Management sidebar row sentinel to its `mgmt_sel` index (`0..=9`).
+/// Map a Management sidebar row sentinel to its `mgmt_sel` index (`0..=10`).
 pub fn mgmt_row_index(target: usize) -> Option<usize> {
     match target {
         MEMORY_ROW => Some(0),
@@ -370,6 +371,7 @@ pub fn mgmt_row_index(target: usize) -> Option<usize> {
         SERVERS_ROW => Some(7),
         SETTINGS_ROW => Some(8),
         PROMPTS_ROW => Some(9),
+        CLI_ROW => Some(10),
         _ => None,
     }
 }

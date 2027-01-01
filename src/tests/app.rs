@@ -710,16 +710,16 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     app.context_sel = 0;
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(
-        app.context_sel, 11,
+        app.context_sel, 12,
         "Up wraps to last stopped menu item (Remove project)"
     );
     app.on_key(key(KeyCode::Char('j')), 24, 54);
     assert_eq!(app.context_sel, 0, "j wraps back to first item");
-    // Item index 8 on stopped menu is History.
-    for _ in 0..8 {
+    // Item index 9 on stopped menu is History.
+    for _ in 0..9 {
         app.on_key(key(KeyCode::Down), 24, 54);
     }
-    assert_eq!(app.context_sel, 8);
+    assert_eq!(app.context_sel, 9);
     app.on_key(key(KeyCode::Enter), 24, 54);
     assert!(app.context_menu.is_none());
     assert!(
@@ -1068,15 +1068,15 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!((app.selected, app.mgmt_sel), (1, None));
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!(app.mgmt_sel, Some(2), "Skills");
-    app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> Tools
+    app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> MCP Servers
     assert_eq!(app.mgmt_sel, Some(3));
-    for row in [8, 9, 5, 4, 1, 6, 7, 0] {
+    for row in [8, 9, 5, 4, 10, 1, 6, 7, 0] {
         app.on_key(key(KeyCode::Down), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
-    for row in [0, 7, 6, 1, 4, 5, 9] {
+    for row in [0, 7, 6, 1, 10, 4, 5, 9] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -1656,19 +1656,14 @@ fn tools_vault_modal_registers_syncs_mcp_and_cli_and_attaches_in_add_edit() {
     let mut app = App::new(cfg, None);
     let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
 
-    // `T` opens Tools modal; empty vault opens inline ToolEditor on Kind (field 0).
+    // `T` opens MCP Servers modal; empty MCP list opens inline editor right on Name (field 1).
     app.selected = 0;
     app.on_key(key(KeyCode::Char('T')), 27, 70);
-    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_tool));
+    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_mcp));
     assert!(app.vault_modal.as_ref().unwrap().has_editor());
-    assert!(
-        app.wants_ascii_ime(),
-        "field 0 Kind toggle accepts ASCII Space"
-    );
-
-    // Register an MCP server tool first.
-    app.on_key(key(KeyCode::Tab), 27, 70);
     assert!(!app.wants_ascii_ime());
+
+    // Register an MCP server first.
     for ch in "github".chars() {
         app.on_key(key(KeyCode::Char(ch)), 27, 70);
     }
@@ -1684,14 +1679,28 @@ fn tools_vault_modal_registers_syncs_mcp_and_cli_and_attaches_in_add_edit() {
     assert_eq!(app.tools_vault.tools.len(), 1);
     assert_eq!(app.tools_vault.tools[0].kind, crate::tools::ToolKind::Mcp);
 
-    // Add a second tool as CLI (`a`, toggle Kind with Space, fill Name/Cmd/Desc).
-    app.on_key(key(KeyCode::Char('a')), 27, 70);
-    app.on_key(key(KeyCode::Char(' ')), 27, 70);
-    assert_eq!(
-        app.vault_modal.as_ref().unwrap().tool_kind(),
-        Some(crate::tools::ToolKind::Cli)
-    );
-    app.on_key(key(KeyCode::Tab), 27, 70);
+    term.draw(|f| app.draw(f)).unwrap();
+    let screen: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(screen.contains("github"), "{screen}");
+    assert!(screen.contains("+ New MCP server"), "{screen}");
+
+    // Enter syncs MCP server to agent-a.
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    assert!(app.vault_modal.is_none());
+    assert!(proj_a.join(".mcp.json").is_file());
+    assert!(proj_a.join(".agents/mcp_config.json").is_file());
+    assert!(proj_a.join(".codex/config.toml").is_file());
+
+    // `I` opens CLI Commands modal and keeps MCP entries separate.
+    app.on_key(key(KeyCode::Char('I')), 27, 70);
+    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_cli));
+    assert!(app.vault_modal.as_ref().unwrap().has_editor());
     for ch in "ripgrep".chars() {
         app.on_key(key(KeyCode::Char(ch)), 27, 70);
     }
@@ -1707,37 +1716,47 @@ fn tools_vault_modal_registers_syncs_mcp_and_cli_and_attaches_in_add_edit() {
     assert_eq!(app.tools_vault.tools.len(), 2);
 
     term.draw(|f| app.draw(f)).unwrap();
-    let screen: String = term
+    let cli_screen: String = term
         .backend()
         .buffer()
         .content()
         .iter()
         .map(|c| c.symbol())
         .collect();
-    assert!(screen.contains("github"), "{screen}");
-    assert!(screen.contains("ripgrep"), "{screen}");
-    assert!(screen.contains("+ New tool"), "{screen}");
+    assert!(cli_screen.contains("ripgrep"), "{cli_screen}");
+    assert!(!cli_screen.contains("github"), "{cli_screen}");
+    assert!(cli_screen.contains("+ New CLI command"), "{cli_screen}");
 
-    // Enter syncs both tools to agent-a: .mcp.json + .agents/mcp_config.json + .codex/config.toml + .squad/TOOLS.md.
+    // Enter writes .squad/TOOLS.md and preserves MCP configs.
     app.on_key(key(KeyCode::Enter), 27, 70);
     assert!(app.vault_modal.is_none());
     assert!(proj_a.join(".mcp.json").is_file());
-    assert!(proj_a.join(".agents/mcp_config.json").is_file());
-    assert!(proj_a.join(".codex/config.toml").is_file());
     let tools_md = fs::read_to_string(proj_a.join(".squad/TOOLS.md")).unwrap();
     assert!(tools_md.contains("### ripgrep"), "{tools_md}");
 
-    // Right-click context menu `'T'` opens Tools modal on agent-b and apply_add_tools works from Add form.
+    // Re-syncing MCP Servers must leave CLI Commands untouched on agent-a.
+    app.on_key(key(KeyCode::Char('T')), 27, 70);
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    assert!(proj_a.join(".squad/TOOLS.md").is_file());
+
+    // Right-click context menu `'T'` opens MCP modal and `'I'` opens CLI modal on agent-b.
     app.selected = 1;
     app.context_menu = Some(1);
     app.on_key(key(KeyCode::Char('T')), 27, 70);
     assert!(app.context_menu.is_none());
-    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_tool));
+    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_mcp));
     app.on_key(key(KeyCode::Char('A')), 27, 70);
     app.on_key(key(KeyCode::Enter), 27, 70);
     assert!(proj_b.join(".mcp.json").is_file());
     assert!(proj_b.join(".agents/mcp_config.json").is_file());
     assert!(proj_b.join(".codex/config.toml").is_file());
+    assert!(!proj_b.join(".squad/TOOLS.md").exists());
+
+    app.context_menu = Some(1);
+    app.on_key(key(KeyCode::Char('I')), 27, 70);
+    assert!(app.vault_modal.as_ref().is_some_and(VaultModal::is_cli));
+    app.on_key(key(KeyCode::Char('A')), 27, 70);
+    app.on_key(key(KeyCode::Enter), 27, 70);
     assert!(proj_b.join(".squad/TOOLS.md").is_file());
 
     app.on_key(key(KeyCode::Char('a')), 27, 70);
@@ -1933,6 +1952,7 @@ fn unified_vault_modal_mouse_wheel_paste_and_outside_click() {
         filter: LineInput::new(),
         filtering: false,
         kind: VaultKindState::Tool {
+            only: None,
             project_state: Default::default(),
             editor: None,
         },

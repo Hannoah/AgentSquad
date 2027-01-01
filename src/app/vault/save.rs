@@ -249,11 +249,16 @@ impl App {
     pub(super) fn save_tool_editor(&mut self, modal: &mut VaultModal) {
         self.reload_vaults();
         let VaultKindState::Tool {
-            editor: Some(ed), ..
+            only,
+            editor: Some(ed),
+            ..
         } = &mut modal.kind
         else {
             return;
         };
+        if let Some(k) = *only {
+            ed.kind = k;
+        }
         let valid_name = match tools::validate_tool_name(&ed.name.as_str()) {
             Ok(n) => n,
             Err(e) => {
@@ -777,18 +782,41 @@ impl App {
                             true
                         }
                     }
-                    VaultKindState::Tool { project_state, .. } => {
+                    VaultKindState::Tool {
+                        only,
+                        project_state,
+                        ..
+                    } => {
+                        // Preserve the other kind's project entries when applying only MCP or only CLI.
+                        let mut desired = modal.picked.clone();
+                        if let Some(k) = *only {
+                            for name in project_state.vault_state.keys() {
+                                let is_other = self
+                                    .tools_vault
+                                    .tools
+                                    .iter()
+                                    .any(|t| t.name == *name && t.kind != k);
+                                if is_other {
+                                    desired.insert(name.clone());
+                                }
+                            }
+                        }
+                        let label = match only {
+                            Some(ToolKind::Mcp) => "MCP servers",
+                            Some(ToolKind::Cli) => "CLI commands",
+                            None => "tools",
+                        };
                         match tools::sync_project_tools(
                             &project_path,
                             &self.tools_vault,
-                            &modal.picked,
+                            &desired,
                             project_state,
                         ) {
                             Ok((0, 0, 0)) => false,
                             Ok((added, updated, removed)) => {
                                 self.message = (
                                     format!(
-                                        "Updated {project_name} tools (+{added} added, {updated} updated, -{removed} removed)"
+                                        "Updated {project_name} {label} (+{added} added, {updated} updated, -{removed} removed)"
                                     ),
                                     Notice::Info,
                                 );

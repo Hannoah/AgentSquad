@@ -562,7 +562,7 @@ impl App {
                                 }
                                 x if x == 7 + off => {
                                     self.add.field = 7;
-                                    self.open_tool_modal(VaultTarget::AddForm);
+                                    self.open_tool_modal(VaultTarget::AddForm, None);
                                 }
                                 x if x == 8 + off => {
                                     self.add.field = 8;

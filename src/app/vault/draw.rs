@@ -32,16 +32,28 @@ impl App {
             (VaultKindState::Skill { .. }, VaultTarget::VaultOnly) => {
                 " Shared Skills Vault ".to_string()
             }
-            (VaultKindState::Tool { .. }, VaultTarget::AddForm) => {
-                " MCP & CLI -> new project ".to_string()
-            }
-            (VaultKindState::Tool { .. }, VaultTarget::Project(pi)) => {
-                format!(
+            (VaultKindState::Tool { only, .. }, VaultTarget::AddForm) => match only {
+                Some(ToolKind::Mcp) => " MCP Servers -> new project ".to_string(),
+                Some(ToolKind::Cli) => " CLI Commands -> new project ".to_string(),
+                None => " MCP & CLI -> new project ".to_string(),
+            },
+            (VaultKindState::Tool { only, .. }, VaultTarget::Project(pi)) => match only {
+                Some(ToolKind::Mcp) => {
+                    format!(" MCP Servers -> {} (.mcp.json / .codex) ", project_name(pi))
+                }
+                Some(ToolKind::Cli) => {
+                    format!(" CLI Commands -> {} (.squad/TOOLS.md) ", project_name(pi))
+                }
+                None => format!(
                     " MCP & CLI -> {} (MCP + .squad/TOOLS.md) ",
                     project_name(pi)
-                )
-            }
-            (VaultKindState::Tool { .. }, VaultTarget::VaultOnly) => " MCP & CLI ".to_string(),
+                ),
+            },
+            (VaultKindState::Tool { only, .. }, VaultTarget::VaultOnly) => match only {
+                Some(ToolKind::Mcp) => " MCP Servers ".to_string(),
+                Some(ToolKind::Cli) => " CLI Commands ".to_string(),
+                None => " MCP & CLI ".to_string(),
+            },
             (VaultKindState::Ref { .. }, VaultTarget::AddForm) => {
                 " Shared References Vault -> new project ".to_string()
             }
@@ -290,33 +302,62 @@ impl App {
                 };
                 (0, nw, bw, dw, head)
             }
-            VaultKindState::Tool { project_state, .. } => {
+            VaultKindState::Tool {
+                only,
+                project_state,
+                ..
+            } => {
                 let show_badge = matches!(m.target, VaultTarget::Project(_))
-                    || !project_state.vault_state.is_empty();
-                let kw = 5usize;
+                    || project_state.vault_state.keys().any(|name| {
+                        only.is_none_or(|k| {
+                            self.tools_vault
+                                .tools
+                                .iter()
+                                .any(|t| t.name == *name && t.kind == k)
+                        })
+                    });
+                let kw = if only.is_some() { 0usize } else { 5usize };
                 let nw = 18usize.min(inner_w / 4);
                 let bw = if show_badge { 11usize } else { 0 };
+                let col_gap = if kw > 0 { 5 } else { 4 };
                 let cw = inner_w
-                    .saturating_sub(prefix_cols + kw + nw + bw + 5)
+                    .saturating_sub(prefix_cols + kw + nw + bw + col_gap)
                     .max(8);
-                let head = if bw > 0 {
+                let name_hdr = match only {
+                    Some(ToolKind::Mcp) => "Server",
+                    Some(ToolKind::Cli) => "Command",
+                    None => "Tool",
+                };
+                let head = if kw > 0 {
+                    if bw > 0 {
+                        format!(
+                            "{prefix}{:<kw$} {:<nw$}  {:<cw$}  status",
+                            "Type",
+                            name_hdr,
+                            "Command / URL",
+                            kw = kw,
+                            nw = nw,
+                            cw = cw
+                        )
+                    } else {
+                        format!(
+                            "{prefix}{:<kw$} {:<nw$}  Command / URL",
+                            "Type",
+                            name_hdr,
+                            kw = kw,
+                            nw = nw
+                        )
+                    }
+                } else if bw > 0 {
                     format!(
-                        "{prefix}{:<kw$} {:<nw$}  {:<cw$}  status",
-                        "Type",
-                        "Tool",
+                        "{prefix}{:<nw$}  {:<cw$}  status",
+                        name_hdr,
                         "Command / URL",
-                        kw = kw,
                         nw = nw,
                         cw = cw
                     )
                 } else {
-                    format!(
-                        "{prefix}{:<kw$} {:<nw$}  Command / URL",
-                        "Type",
-                        "Tool",
-                        kw = kw,
-                        nw = nw
-                    )
+                    format!("{prefix}{:<nw$}  Command / URL", name_hdr, nw = nw)
                 };
                 (kw, nw, bw, cw, head)
             }
@@ -486,19 +527,42 @@ impl App {
                     ))
                 })
                 .collect(),
-            VaultKindState::Tool { project_state, .. } => project_state
+            VaultKindState::Tool {
+                only,
+                project_state,
+                ..
+            } => project_state
                 .local_only
                 .iter()
+                .filter(|(_, kind)| only.is_none_or(|k| *kind == k))
                 .map(|(name, kind)| {
-                    Line::from(Span::styled(
-                        format!(
-                            "{pad_prefix}{} {}  {}  local",
-                            pad_cols(kind.as_str(), kind_w),
-                            pad_cols(name, name_w),
-                            pad_cols("(project tool)", detail_w),
-                        ),
-                        dim,
-                    ))
+                    if kind_w > 0 {
+                        Line::from(Span::styled(
+                            format!(
+                                "{pad_prefix}{} {}  {}  local",
+                                pad_cols(kind.as_str(), kind_w),
+                                pad_cols(name, name_w),
+                                pad_cols("(project tool)", detail_w),
+                            ),
+                            dim,
+                        ))
+                    } else {
+                        Line::from(Span::styled(
+                            format!(
+                                "{pad_prefix}{}  {}  local",
+                                pad_cols(name, name_w),
+                                pad_cols(
+                                    if *kind == ToolKind::Mcp {
+                                        "(project MCP)"
+                                    } else {
+                                        "(project CLI)"
+                                    },
+                                    detail_w
+                                ),
+                            ),
+                            dim,
+                        ))
+                    }
                 })
                 .collect(),
             VaultKindState::Ref { project_state, .. } => project_state
@@ -617,18 +681,20 @@ impl App {
                 let entry = &self.tools_vault.tools[i];
                 let checked = m.picked.contains(&entry.name);
                 let mut spans = vault_row_prefix(can_pick, active, checked, row_style);
-                let kind_color = match entry.kind {
-                    ToolKind::Mcp => Color::Cyan,
-                    ToolKind::Cli => Color::Magenta,
-                };
-                spans.push(Span::styled(
-                    format!("{:<kw$} ", entry.kind.as_str(), kw = kind_w),
-                    if active {
-                        row_style
-                    } else {
-                        Style::default().fg(kind_color)
-                    },
-                ));
+                if kind_w > 0 {
+                    let kind_color = match entry.kind {
+                        ToolKind::Mcp => Color::Cyan,
+                        ToolKind::Cli => Color::Magenta,
+                    };
+                    spans.push(Span::styled(
+                        format!("{:<kw$} ", entry.kind.as_str(), kw = kind_w),
+                        if active {
+                            row_style
+                        } else {
+                            Style::default().fg(kind_color)
+                        },
+                    ));
+                }
                 push_vault_name_detail(
                     &mut spans,
                     &entry.name,
@@ -810,15 +876,20 @@ impl App {
                 ed.editing_name.is_some(),
             ),
             VaultKindState::Tool {
-                editor: Some(ed), ..
-            } => (
-                if ed.editing_name.is_some() {
-                    " Edit Shared Tool "
-                } else {
-                    " New Shared Tool "
-                },
-                ed.editing_name.is_some(),
-            ),
+                only,
+                editor: Some(ed),
+                ..
+            } => {
+                let title = match (only, ed.editing_name.is_some()) {
+                    (Some(ToolKind::Mcp), true) => " Edit MCP Server ",
+                    (Some(ToolKind::Mcp), false) => " New MCP Server ",
+                    (Some(ToolKind::Cli), true) => " Edit CLI Command ",
+                    (Some(ToolKind::Cli), false) => " New CLI Command ",
+                    (None, true) => " Edit Shared Tool ",
+                    (None, false) => " New Shared Tool ",
+                };
+                (title, ed.editing_name.is_some())
+            }
             VaultKindState::Ref {
                 editor: Some(ed), ..
             } => (
@@ -923,32 +994,36 @@ impl App {
                 }
             }
             VaultKindState::Tool {
-                editor: Some(ed), ..
+                only,
+                editor: Some(ed),
+                ..
             } => {
                 let avail = ed_w.saturating_sub(14).max(4);
-                let kind_val = match ed.kind {
-                    ToolKind::Mcp => "mcp (Space toggles)",
-                    ToolKind::Cli => "cli (Space toggles)",
-                };
-                let kind_lbl_style = if ed.field == 0 {
-                    Style::default().add_modifier(ratatui::style::Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::DarkGray)
-                };
-                ed_lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("{} {:<8}: ", if ed.field == 0 { ">" } else { " " }, "Kind"),
-                        kind_lbl_style,
-                    ),
-                    Span::styled(
-                        kind_val,
-                        if ed.field == 0 {
-                            Style::default().add_modifier(ratatui::style::Modifier::BOLD)
-                        } else {
-                            Style::default()
-                        },
-                    ),
-                ]));
+                if only.is_none() {
+                    let kind_val = match ed.kind {
+                        ToolKind::Mcp => "mcp (Space toggles)",
+                        ToolKind::Cli => "cli (Space toggles)",
+                    };
+                    let kind_lbl_style = if ed.field == 0 {
+                        Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::DarkGray)
+                    };
+                    ed_lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("{} {:<8}: ", if ed.field == 0 { ">" } else { " " }, "Kind"),
+                            kind_lbl_style,
+                        ),
+                        Span::styled(
+                            kind_val,
+                            if ed.field == 0 {
+                                Style::default().add_modifier(ratatui::style::Modifier::BOLD)
+                            } else {
+                                Style::default()
+                            },
+                        ),
+                    ]));
+                }
                 for (fi, (label, input)) in [
                     (1usize, ("Name", &ed.name)),
                     (2usize, ("Cmd/URL", &ed.command)),
@@ -962,7 +1037,11 @@ impl App {
                         avail,
                     ));
                 }
-                ed_lines.push(editor_hint_or_err(&ed.err, ed_w, ed.field == 0));
+                ed_lines.push(editor_hint_or_err(
+                    &ed.err,
+                    ed_w,
+                    only.is_none() && ed.field == 0,
+                ));
             }
             VaultKindState::Ref {
                 editor: Some(ed), ..
@@ -1137,26 +1216,29 @@ pub(super) fn step_modal_sel(cur: usize, len: usize, up: bool) -> usize {
 }
 
 fn vault_tab_line(m: &VaultModal) -> Line<'static> {
-    let tabs: &[(&str, bool)] = if m.target == VaultTarget::AddForm {
-        &[
-            ("E:Secrets", m.is_env()),
-            ("K:Skills", m.is_skill()),
-            ("T:MCP", m.is_tool()),
-            ("R:Refs", m.is_ref()),
-        ]
-    } else {
-        &[
-            ("E:Secrets", m.is_env()),
-            ("K:Skills", m.is_skill()),
-            ("T:MCP", m.is_tool()),
-            ("R:Refs", m.is_ref()),
-            ("O:Endpoints", m.is_model()),
-            ("V:Srv", m.is_server()),
-            ("C:Settings", m.is_setting()),
-        ]
+    let tabs = vault_tabs(m.target);
+    let active_idx = match &m.kind {
+        VaultKindState::Env { .. } => 0,
+        VaultKindState::Skill { .. } => 1,
+        VaultKindState::Tool {
+            only: Some(ToolKind::Cli),
+            ..
+        } => 3,
+        VaultKindState::Tool { .. } => 2,
+        VaultKindState::Ref { .. } => {
+            if m.target == VaultTarget::AddForm {
+                3
+            } else {
+                4
+            }
+        }
+        VaultKindState::Model { .. } => 5,
+        VaultKindState::Server { .. } => 6,
+        VaultKindState::Setting { .. } => 7,
     };
     let mut spans = vec![Span::raw(" ")];
-    for (i, &(label, on)) in tabs.iter().enumerate() {
+    for (i, &(label, idx)) in tabs.iter().enumerate() {
+        let on = idx == active_idx;
         if i > 0 {
             spans.push(Span::styled(" ", Style::default()));
         }
