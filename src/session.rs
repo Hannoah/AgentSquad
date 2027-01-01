@@ -677,6 +677,7 @@ struct PtyBufInner {
 }
 
 pub struct Session {
+    capture: Option<crate::capture::Capture>,
     pub master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
     pty_buf: Arc<PtyBuf>,
@@ -880,6 +881,7 @@ impl Session {
         let usage_file = hook_file.as_deref().map(crate::usage::snapshot_path);
         let now = Instant::now();
         Ok(Self {
+            capture: crate::capture::Capture::from_env(&p.name, rows, cols),
             master: pair.master,
             child,
             pty_buf,
@@ -1118,6 +1120,9 @@ impl Session {
         let mut consumed = 0usize;
         while consumed < self.drain_buf.len() {
             let end = (consumed + 16 * 1024).min(self.drain_buf.len());
+            if let Some(c) = self.capture.as_mut() {
+                c.output(&self.drain_buf[consumed..end]);
+            }
             self.parser.process(&self.drain_buf[consumed..end]);
             consumed = end;
             // The terminal repaints after a resize; that is not the agent working.
@@ -1316,6 +1321,9 @@ impl Session {
         }
         if self.status.is_running() {
             self.master.resize(size(rows, cols))?;
+        }
+        if let Some(c) = self.capture.as_mut() {
+            c.size(rows, cols);
         }
         self.parser.set_size(
             NonZero::new(rows.max(1)).unwrap(),

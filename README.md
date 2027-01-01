@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.88 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.89 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.88
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.89
 ```
 
 To install elsewhere:
@@ -244,6 +244,12 @@ into a focused session. Turning on "Use Option as Meta key" (Terminal: Settings 
 Profiles > Keyboard; iTerm2: Profiles > Keys > Left Option key = Esc+) makes
 `Option+digit` arrive as a real Alt chord and frees the characters again. On
 other keyboard layouts, use that setting or `Ctrl+Q` then the digit.
+
+## Catching a screen glitch
+
+Start with `AGENTSQUAD_CAPTURE=1 squad` and everything each session prints is
+also written to `capture/` next to `config.toml` (20 MB per file plus the one
+before). It is not redacted, so delete the folder afterwards.
 
 ## CLI reference
 

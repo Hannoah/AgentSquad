@@ -1,6 +1,6 @@
 [package]
 name = "agentsquad"
-version = "0.15.88"
+version = "0.15.89"
 edition = "2021"
 description = "Lightweight project-based terminal session manager"
 license = "MIT"
