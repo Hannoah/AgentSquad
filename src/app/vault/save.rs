@@ -117,6 +117,10 @@ impl App {
             modal.picked.insert(valid_key);
         }
         modal.close_editor();
+        if !existed {
+            self.offer_sync();
+        }
+        self.remind_unsent();
     }
 
     /// Push a vault edit (or delete, `new = None`) of `old` into every

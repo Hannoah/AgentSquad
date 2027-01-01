@@ -413,11 +413,11 @@ impl VaultModal {
 
     pub(crate) fn noun(&self) -> &'static str {
         match &self.kind {
-            VaultKindState::Env { .. } => "variable",
+            VaultKindState::Env { .. } => "secret",
             VaultKindState::Skill { .. } => "skill",
             VaultKindState::Tool { .. } => "tool",
             VaultKindState::Ref { .. } => "reference",
-            VaultKindState::Model { .. } => "model",
+            VaultKindState::Model { .. } => "endpoint",
             VaultKindState::Server { .. } => "server",
             VaultKindState::Setting { .. } => "setting",
         }
@@ -425,11 +425,11 @@ impl VaultModal {
 
     pub(crate) fn delete_kind(&self) -> &'static str {
         match &self.kind {
-            VaultKindState::Env { .. } => "env",
+            VaultKindState::Env { .. } => "secret",
             VaultKindState::Skill { .. } => "skill",
             VaultKindState::Tool { .. } => "tool",
             VaultKindState::Ref { .. } => "reference",
-            VaultKindState::Model { .. } => "model",
+            VaultKindState::Model { .. } => "endpoint",
             VaultKindState::Server { .. } => "server",
             VaultKindState::Setting { .. } => "setting",
         }
@@ -449,9 +449,7 @@ impl VaultModal {
 
     pub(crate) fn empty_hint(&self) -> &'static str {
         match &self.kind {
-            VaultKindState::Env { .. } => {
-                "  No shared env vars registered yet. Press a to create one."
-            }
+            VaultKindState::Env { .. } => "  No secrets yet. Press a to add one.",
             VaultKindState::Skill { .. } => {
                 "  No shared skills registered yet. Press a to add one."
             }
@@ -462,7 +460,7 @@ impl VaultModal {
                 "  No shared references registered yet. Press a to add a GitHub link."
             }
             VaultKindState::Model { .. } => {
-                "  No LLM models registered yet. Press a to add a model, endpoint and token."
+                "  No LLM endpoints yet. Press a to add a model, endpoint and token."
             }
             VaultKindState::Server { .. } => {
                 "  No servers registered yet. Press a to add a name and user@host."
@@ -547,3 +545,5 @@ impl VaultModal {
 mod actions;
 mod draw;
 mod save;
+mod sync;
+pub(crate) use sync::{SyncForm, SyncResult};

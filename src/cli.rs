@@ -245,7 +245,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 let v = envvault::load_env()?;
                 for k in &env_keys {
                     if !v.vars.iter().any(|e| e.key == *k) {
-                        bail!("Unknown shared env key: {k}. Register it with `squad env set {k} <value>`.");
+                        bail!(
+                            "Unknown secret: {k}. Register it with `squad secret set {k} <value>`."
+                        );
                     }
                 }
                 Some(v)
@@ -427,7 +429,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 .with_context(|| format!("Project not registered: {name}"))?;
             app::run(c, Some(i), Vec::new())
         }
-        Some("env") => run_env_cli(&c, args.get(1..).unwrap_or(&[])),
+        Some("env" | "secret") => run_env_cli(&c, args.get(1..).unwrap_or(&[])),
         Some("skills") => run_skills_cli(&c, args.get(1..).unwrap_or(&[])),
         Some("tools") => run_tools_cli(&c, args.get(1..).unwrap_or(&[])),
         Some("refs" | "references") => run_refs_cli(&c, args.get(1..).unwrap_or(&[])),
@@ -467,13 +469,13 @@ fn report_env_propagation(
 
 fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
     const USAGE: &str =
-        "Usage: squad env <list | set KEY VALUE | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
+        "Usage: squad secret <list | set KEY VALUE | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let vault = envvault::load_env()?;
             if vault.vars.is_empty() {
-                println!("No shared environment variables registered.");
-                println!("Add one with: squad env set KEY VALUE");
+                println!("No secrets registered.");
+                println!("Add one with: squad secret set KEY VALUE");
                 return Ok(());
             }
             for e in &vault.vars {
@@ -489,7 +491,11 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
                 envvault::upsert_env(&mut vault, key, value).map_err(anyhow::Error::msg)?;
             envvault::save_env(&vault)?;
             let action = if inserted { "Registered" } else { "Updated" };
-            println!("{action} shared env var {}", key.trim());
+            println!("{action} secret {}", key.trim());
+            let path = envvault::env_path()?;
+            if inserted && secretsync::should_offer(&path) {
+                println!("Saved on this PC only. To share across PCs: squad secret sync <private-repo-url>");
+            }
             if !inserted {
                 let entry = vault.vars.iter().find(|e| e.key == key.trim());
                 report_env_propagation(c, key.trim(), entry)?;
@@ -500,10 +506,10 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             let key = args.get(1).context(USAGE)?;
             let mut vault = envvault::load_env()?;
             if !envvault::remove_env(&mut vault, key.trim()) {
-                bail!("Unknown shared env key: {key}");
+                bail!("Unknown secret: {key}");
             }
             envvault::save_env(&vault)?;
-            println!("Removed shared env var {}", key.trim());
+            println!("Removed secret {}", key.trim());
             report_env_propagation(c, key.trim(), None)
         }
         Some("apply") => {
@@ -516,7 +522,7 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
                 vault.vars.iter().map(|v| v.key.clone()).collect()
             };
             if keys.is_empty() {
-                bail!("No shared env vars to apply. Register one with `squad env set KEY VALUE`.");
+                bail!("No secrets to apply. Register one with `squad secret set KEY VALUE`.");
             }
             let (added, updated) = envvault::apply_dotenv_keys(&p.path, &vault, &keys)?;
             println!(
@@ -560,27 +566,18 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             };
             let changes = secretsync::sync(&envvault::env_path()?, url, prefer, &mut ask)?;
             println!("Synced ({} local change(s))", changes.len());
-            // Only .env files still holding the old value follow it; a value a
-            // project set for itself is left alone.
-            for (key, old, new) in changes {
-                let Some(old) = old else {
-                    println!("  + {key}");
-                    continue;
+            for (key, old, new) in &changes {
+                let mark = match (old, new) {
+                    (None, _) => "+",
+                    (_, None) => "-",
+                    _ => "~",
                 };
-                println!("  {} {key}", if new.is_some() { "~" } else { "-" });
-                let dirs = c
-                    .projects
-                    .iter()
-                    .map(|p| p.path.as_path())
-                    .filter(|d| envvault::read_dotenv(d).get(&key) == Some(&old));
-                let entry = new.map(|value| envvault::EnvEntry {
-                    key: key.clone(),
-                    value,
-                });
-                let (_, errors) = envvault::propagate_env(dirs, &key, entry.as_ref());
-                if !errors.is_empty() {
-                    eprintln!(".env update failed: {}", errors.join("; "));
-                }
+                println!("  {mark} {key}");
+            }
+            let dirs = c.projects.iter().map(|p| p.path.as_path());
+            let errors = secretsync::propagate(&changes, dirs);
+            if !errors.is_empty() {
+                bail!(".env update failed: {}", errors.join("; "));
             }
             Ok(())
         }

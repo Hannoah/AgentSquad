@@ -56,7 +56,7 @@ impl App {
                 h.query.insert(ch);
             }
             h.refilter();
-        } else if self.paste_vault_modal(&data) {
+        } else if self.paste_sync_form(&data) || self.paste_vault_modal(&data) {
         } else if self.mode == Mode::Add {
             for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
                 if let Some(input) = self.add_input() {
@@ -77,6 +77,10 @@ impl App {
     }
 
     pub(crate) fn on_mouse(&mut self, m: MouseEvent, area: Size, rows: u16, cols: u16) {
+        // The sync dialog is keyboard only; clicks must not reach what it covers.
+        if self.sync_form.is_some() {
+            return;
+        }
         if matches!(m.kind, MouseEventKind::Down(_)) || wheel_lines(m.kind).is_some() {
             self.sel = None; // the cells would no longer match the text
         }

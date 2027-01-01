@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.83 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.84 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.83
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.84
 ```
 
 To install elsewhere:
@@ -158,7 +158,7 @@ case-insensitively by `remove` and `start`.
 | Key | Action |
 |-----|--------|
 | `Enter` | Open the selected session: start it if stopped, then focus its terminal |
-| Click | Click a project to select it; click a live terminal to focus it; right-click a row (even while typing in a terminal) to open its quick actions, grouped as session (`f` focus/start, `m` send, `r` restart, `s` stop), configuration (`e` edit, `O` LLM model, `E` environment variables, `K`/`T`/`R` skills/tools/references, `C` Claude settings), `h` history, `u` set superior and `W` new worktree agent, `A` auto-restart (services only), and `d` remove last; the keys match the manager's. The sidebar's bottom line summarizes waiting agents (`? name: question`) when their rows scroll away |
+| Click | Click a project to select it; click a live terminal to focus it; right-click a row (even while typing in a terminal) to open its quick actions, grouped as session (`f` focus/start, `m` send, `r` restart, `s` stop), configuration (`e` edit, `O` LLM endpoint, `E` secrets, `K`/`T`/`R` skills/tools/references, `C` Claude settings), `h` history, `u` set superior and `W` new worktree agent, `A` auto-restart (services only), and `d` remove last; the keys match the manager's. The sidebar's bottom line summarizes waiting agents (`? name: question`) when their rows scroll away |
 | `j` / `k`, `↑` / `↓` | Move selection (`n` / `p` still work) |
 | `1`–`9` | Jump to a visible row (type two digits in a row past 9) |
 | `Home` / `End` | First / last project |
@@ -166,11 +166,11 @@ case-insensitively by `remove` and `start`.
 | `F`, `Ctrl+F` | Search the selected session's scrollback and live screen (`↑`/`↓` or `F3`/`Shift+F3` steps matches, `Enter` keeps highlights, `Esc` clears) |
 | `G` | Search every session's scrollback at once (`↑`/`↓` picks a session, `Enter` jumps to it with the same query loaded, `Esc` closes) |
 | `a` | Add a project without leaving the manager (form checks the path as you type and previews the registered name; the Path field lists matching subfolders to pick with `↑`/`↓` + `Enter`, `Tab` completes) |
-| `E` | Environment Variable: register reusable environment variables (`env.toml`) and toggle-apply/remove them on the selected project's `.env` (`Space` toggles, `a` adds, `e` edits, `d` deletes, `v` reveals, `Enter` syncs). Values are stored in plain text (`env.toml`, mode `0600` on macOS; on Windows it relies on your profile folder's permissions), and a project's `.env` is added to `.git/info/exclude` so it stays out of commits |
+| `E` | Secrets: register keys and tokens once (`env.toml`), `s` syncs them across PCs, and toggle-apply/remove them on the selected project's `.env` (`Space` toggles, `a` adds, `e` edits, `d` deletes, `v` reveals, `Enter` applies to `.env`). Values are stored in plain text (`env.toml`, mode `0600` on macOS; on Windows it relies on your profile folder's permissions), and a project's `.env` is added to `.git/info/exclude` so it stays out of commits |
 | `K` | Shared Skills Vault: register reusable skills (`skills.toml`, local folder/`SKILL.md` path or inline instructions) and sync them to `.agents/skills/` and `.claude/skills/` for `agy`, `claude`, `muse`, and `codex`. Skills the project already has stay; assigned ones are added next to them. When the project has its own folder under an assigned skill's name (or a hand-edited copy) that differs from the vault version, `Enter` asks before replacing or deleting it (`y` replace, `n` keep yours, `Esc` back); the add/edit form and `squad skills apply` keep such folders and say so (`--force` replaces them) |
 | `T` | Shared Tools Vault: register reusable MCP servers (`mcp`) and CLI tools (`cli`) (`tools.toml`); syncs MCP servers to `.mcp.json` (`claude`/`muse`), `.agents/mcp_config.json` (`agy`), and `.codex/config.toml` (`codex`), and CLI tools to `.squad/TOOLS.md` |
 | `R` | Shared References Vault: register GitHub links & descriptions (`references.toml`) and append/remove a managed `<!-- agentsquad:references:start/end -->` block inside `CLAUDE.md` / `AGENTS.md` (+ `GEMINI.md` if present) without disturbing existing content |
-| `O` | LLM models: register a model, endpoint and token (`models.toml`, private like `env.toml`) under a provider (`anthropic`, `openai`, `gemini`; `Space` on Provider toggles) and pick one per provider for the selected project. Enter writes it into the project's `.env` as that provider's variables (`ANTHROPIC_MODEL`/`ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN`, `OPENAI_MODEL`/`OPENAI_BASE_URL`/`OPENAI_API_KEY`, `GEMINI_MODEL`/`GOOGLE_GEMINI_BASE_URL`/`GEMINI_API_KEY`); sessions started in the project get them in their environment, since agent CLIs do not read `.env` |
+| `O` | LLM endpoints: register a model, endpoint and token (`models.toml`, private like `env.toml`) under a provider (`anthropic`, `openai`, `gemini`; `Space` on Provider toggles) and pick one per provider for the selected project. Enter writes it into the project's `.env` as that provider's variables (`ANTHROPIC_MODEL`/`ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN`, `OPENAI_MODEL`/`OPENAI_BASE_URL`/`OPENAI_API_KEY`, `GEMINI_MODEL`/`GOOGLE_GEMINI_BASE_URL`/`GEMINI_API_KEY`); sessions started in the project get them in their environment, since agent CLIs do not read `.env` |
 | `V` | Servers: register a remote machine once by name and ssh address (`user@host` or an ssh alias; `servers.toml`). The Add/Edit form then has a Server row above Path (`←`/`→`/`Space` steps through `local` and the servers); with a server picked, Path is the folder on that server and the project opens there over ssh |
 | `C` | Claude settings: save blocks of Claude Code settings JSON (`claude_settings.toml`, private like `env.toml`) and tick the ones a project should have; `Enter` merges them into its `.claude/settings.local.json` (Claude Code's local scope, kept out of git). Press `a` and paste JSON or type the path of a settings file (`~/.claude/settings.json`; a relative path starts at the project): with a Name it is saved as one block, with Name blank every top-level key (`permissions`, `hooks`, `env`, `model`, ...) becomes a block of its own. Lists such as `permissions.allow` gain the block's entries, a single value such as `model` is replaced, everything else in the file stays; unticking takes the block's values out again and puts back what the project had there before (kept in `claude_settings_originals.toml`). Editing a block updates every project that holds it; deleting one leaves projects as they are. The list shows key names only, `v` reveals the JSON. Not for projects on a server |
 | `L` | Shared Lessons: browse `memory/` next to `config.toml` (the path is the popup title). One lesson per file, readable by every agent; `README.md` there holds the rules for promoting a lesson from a project's `.squad/` (must: generality, non-obviousness, verified, actionability, self-containedness, plus an always-on safety rule; should: atomicity, freshness (review dates, merging, retiring wrong lessons into `retired/`), provenance) and is never overwritten. A Claude Code agent gets the index (titles only, never bodies) when its session starts, codex and agy are told by a marked block squad keeps in their global instructions (`$CODEX_HOME/AGENTS.md`, `~/.gemini/AGENTS.md`; only when that agent is installed, nothing else in the file is touched) to run `squad lessons` at the start of a task, any agent can run `squad lessons [<word>]` to look them up, `b` (brief) points the agent at this folder, and whenever an agent finishes a task with files changed since its last SITREP it is sent back once to file one with a `Promote:` verdict (the lesson file it filed here, or none): Claude Code through its Stop hook, other agents (codex, agy, ...) by squad typing the same reminder (into a bare shell only while an agent CLI started there holds the foreground) |
@@ -250,7 +250,7 @@ other keyboard layouts, use that setting or `Ctrl+Q` then the digit.
 squad                                                              Open the manager
 squad add [<path>] [--kind agent|service] [--autostart] [--restart-on-crash] [--ledger] [--create] [--under <commander>] [--env KEY] [--skill NAME] [--tool NAME] [--ref NAME] [-- command args...]
                                                                    Register a project (path optional for services)
-squad env <list|set KEY VAL|remove KEY|apply <proj>|unapply <proj> KEY...|sync [URL] [--mine|--theirs]>
+squad secret <list|set KEY VAL|remove KEY|apply <proj>|unapply <proj> KEY...|sync [URL] [--mine|--theirs]>
                                                                    Manage shared env vars and project .env
 squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply <proj> [NAME...] [--force]|unapply <proj> NAME...>
                                                                    Manage shared skills (.agents/skills + .claude/skills)
@@ -270,16 +270,18 @@ squad --version
 squad --help
 ```
 
-## Share env vars between PCs
+## Share secrets between PCs
 
-`squad env sync` keeps the env vault (`env.toml`) the same on every PC through a
+`squad secret sync` keeps your secrets (`env.toml`) the same on every PC through a
 private git repository of yours that holds it only encrypted. Nothing changes
 unless you run it.
+In the app: open Secrets (`E`) and press `s`; saving your first secret also offers it.
+(`squad env` still works as the old name of `squad secret`.)
 
 1. Create an **empty private** repository used for nothing else.
-2. On the first PC: `squad env sync <repo-url>` and choose a password (12+ characters).
+2. On the first PC: `squad secret sync <repo-url>` and choose a password (12+ characters).
 3. On every other PC (signed in to git): the same command with the same password.
-4. From then on, `squad env sync` sends and receives changes. The password is not
+4. From then on, `squad secret sync` sends and receives changes. The password is not
    asked again on that PC.
 
 - A key changed on both sides stops the sync; choose with `--mine` or `--theirs`.
@@ -288,7 +290,7 @@ unless you run it.
   the password, so make it long. Old versions stay in git history: if the password
   leaks, replace the tokens themselves.
 - On each PC `env.toml` and the cached key (`secret-sync/key`) are plain files
-  readable by your user account. Only the env vault is synced, not model tokens.
+  readable by your user account. Only secrets are synced, not LLM endpoint tokens.
 
 Notes:
 

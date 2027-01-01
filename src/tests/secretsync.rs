@@ -154,3 +154,16 @@ fn short_passwords_and_repositories_in_use_are_refused() {
     let err = w.sync(&a, None).unwrap_err().to_string();
     assert!(err.contains("other files"), "{err}");
 }
+
+#[test]
+fn propagate_moves_only_projects_still_holding_the_old_value() {
+    let w = World::new("propagate");
+    let (old, own) = (w.pc("old"), w.pc("own"));
+    let (old, own) = (old.parent().unwrap(), own.parent().unwrap());
+    fs::write(old.join(".env"), "K=before\n").unwrap();
+    fs::write(own.join(".env"), "K=mine\n").unwrap();
+    let changes = vec![("K".into(), Some("before".into()), Some("after".into()))];
+    assert!(propagate(&changes, [old, own]).is_empty());
+    assert_eq!(read_dotenv(old)["K"], "after");
+    assert_eq!(read_dotenv(own)["K"], "mine");
+}

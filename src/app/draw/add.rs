@@ -295,7 +295,7 @@ impl App {
         }
         fields.extend([
             (4, "Reports to", under_text),
-            (5, "Env (.env)", env_text),
+            (5, "Secrets (.env)", env_text),
             (6, "Skills", skills_text),
             (7, "Tools", tools_text),
             (8, "References", refs_text),

@@ -335,7 +335,7 @@ pub fn apply_dotenv_keys(dir: &Path, vault: &EnvVault, keys: &[String]) -> Resul
             continue;
         }
         let Some(entry) = vault.vars.iter().find(|e| e.key == trimmed) else {
-            bail!("Unknown shared env key: {trimmed}");
+            bail!("Unknown secret: {trimmed}");
         };
         if !selected.iter().any(|e: &EnvEntry| e.key == entry.key) {
             selected.push(entry.clone());

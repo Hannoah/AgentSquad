@@ -840,6 +840,10 @@ fn env_vault_registers_shares_and_applies_to_project_dotenv() {
     app.on_key(key(KeyCode::Enter), 27, 70);
     assert_eq!(app.env_vault.vars.len(), 1);
     assert_eq!(app.env_vault.vars[0].key, "SHARED_API_KEY");
+    assert!(app.sync_form.is_some(), "the first secret offers sync");
+    app.on_key(key(KeyCode::Char('n')), 27, 70);
+    assert!(app.sync_form.is_none() && app.vault_modal.is_some());
+    assert!(!crate::secretsync::should_offer(&env_file), "remembered");
     // Newly created entry is persisted & auto-checked; Enter writes agent-a/.env.
     term.draw(|f| app.draw(f)).unwrap();
     app.on_key(key(KeyCode::Enter), 27, 70);
@@ -940,7 +944,7 @@ fn env_vault_registers_shares_and_applies_to_project_dotenv() {
         .iter()
         .map(|c| c.symbol())
         .collect();
-    assert!(screen.contains("+ New variable"), "add row is shown");
+    assert!(screen.contains("+ New secret"), "add row is shown");
     app.on_key(key(KeyCode::Up), 27, 70); // wraps from the top onto the row
     app.on_key(key(KeyCode::Enter), 27, 70);
     assert!(
@@ -1036,6 +1040,8 @@ fn env_vault_registers_shares_and_applies_to_project_dotenv() {
     for k in ["SHARED_API_KEY", "FROM_CLI", "FROM_MODAL"] {
         assert!(saved.vars.iter().any(|v| v.key == k), "{k} kept: {saved:?}");
     }
+    assert!(app.sync_form.is_none(), "declined, so not asked again");
+    sync_through_the_dialog(&mut app, &dir, &env_file);
     app.on_key(key(KeyCode::Esc), 27, 70);
 
     drop(app);
@@ -1056,45 +1062,32 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
         ..Default::default()
     };
     let mut app = App::new(cfg, None);
-    // Down past the last project steps onto Management (Memory, Env, Skills, Tools, Refs, Lessons, Models), then wraps to top.
+    // Down past the last project steps onto the menu in sidebar order
+    // (Development Assets, Settings, Management), then wraps to top.
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (1, None));
     app.on_key(key(KeyCode::Down), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(0));
-    app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> Environment Variable
-    assert_eq!(app.mgmt_sel, Some(1));
-    app.on_key(key(KeyCode::Down), 24, 54); // Skills
-    assert_eq!(app.mgmt_sel, Some(2));
-    app.on_key(key(KeyCode::Down), 24, 54); // Tools
+    assert_eq!(app.mgmt_sel, Some(2), "Skills");
+    app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> Tools
     assert_eq!(app.mgmt_sel, Some(3));
-    app.on_key(key(KeyCode::Down), 24, 54); // References
-    assert_eq!(app.mgmt_sel, Some(4));
-    app.on_key(key(KeyCode::Down), 24, 54); // Lessons
-    assert_eq!(app.mgmt_sel, Some(5));
-    app.on_key(key(KeyCode::Down), 24, 54); // LLM models
-    assert_eq!(app.mgmt_sel, Some(6));
-    app.on_key(key(KeyCode::Down), 24, 54); // Servers
-    assert_eq!(app.mgmt_sel, Some(7));
-    app.on_key(key(KeyCode::Down), 24, 54); // Claude settings
-    assert_eq!(app.mgmt_sel, Some(8));
+    for row in [4, 5, 1, 6, 8, 7, 0] {
+        app.on_key(key(KeyCode::Down), 24, 54);
+        assert_eq!(app.mgmt_sel, Some(row));
+    }
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
+    for row in [0, 7, 8, 6, 1, 5] {
+        app.on_key(key(KeyCode::Up), 24, 54);
+        assert_eq!(app.mgmt_sel, Some(row));
+    }
+    for row in [4, 3, 2] {
+        app.on_key(key(KeyCode::Up), 24, 54);
+        assert_eq!(app.mgmt_sel, Some(row));
+    }
+    // Above the menu is the project list; past its top is the menu's end.
     app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(8), "Up from the top reaches settings");
+    assert_eq!((app.selected, app.mgmt_sel), (1, None));
     app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(7), "Up reaches Servers");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(6), "Up reaches LLM models");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(5), "Up reaches Lessons");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(4), "Up reaches References");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(3), "Up reaches Tools");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(2), "Up reaches Skills");
-    app.on_key(key(KeyCode::Up), 24, 54);
-    assert_eq!(app.mgmt_sel, Some(1), "Up reaches Environment Variable");
     app.on_key(key(KeyCode::Up), 24, 54);
     assert_eq!(app.mgmt_sel, Some(0));
     // Project actions have no target on a Management row.
@@ -2645,4 +2638,103 @@ fn saving_the_edit_form_keeps_a_projects_own_env_and_tool_values() {
         }
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_dialog_offers_then_explains_and_masks_the_password() {
+    let mut app = App::new(Config::default(), None);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let mut screen = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let buffer = term.backend().buffer().clone();
+        buffer
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>()
+    };
+    for heading in [
+        "Development Assets",
+        "Settings",
+        "Management",
+        "LLM endpoints",
+    ] {
+        assert!(screen(&mut app).contains(heading), "{heading}");
+    }
+    app.sync_form = Some(crate::app::vault::SyncForm::new(true, false));
+    assert!(screen(&mut app).contains("this PC only"));
+    app.on_key(key(KeyCode::Char('y')), 30, 100);
+    assert!(screen(&mut app).contains("EMPTY PRIVATE repository"));
+    app.on_paste("https://example.invalid/me/secrets.git".into());
+    app.on_key(key(KeyCode::Tab), 30, 100);
+    app.on_paste("hunter2hunter2".into());
+    let shown = screen(&mut app);
+    assert!(shown.contains("example.invalid") && !shown.contains("hunter2"));
+    app.on_key(key(KeyCode::Esc), 30, 100);
+    assert!(app.sync_form.is_none());
+}
+
+/// Called only by the test that set `AGENTSQUAD_ENV` to `env_file`.
+fn sync_through_the_dialog(app: &mut App, dir: &std::path::Path, env_file: &std::path::Path) {
+    use crate::envvault::{load_env_from, save_env_to, upsert_env};
+    fn wait(app: &mut App) {
+        while app.sync_rx.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.poll_sync();
+        }
+    }
+    fn set(env: &std::path::Path, value: &str) {
+        let mut vault = load_env_from(env).unwrap();
+        upsert_env(&mut vault, "SHARED_API_KEY", value).unwrap();
+        save_env_to(&vault, env).unwrap();
+    }
+    let value = |env: &std::path::Path| {
+        let vault = load_env_from(env).unwrap();
+        let found = vault.vars.into_iter().find(|v| v.key == "SHARED_API_KEY");
+        found.unwrap().value
+    };
+    const PASSWORD: &str = "correct horse battery";
+    let remote = dir.join("remote.git");
+    std::process::Command::new("git")
+        .args(["init", "-q", "--bare"])
+        .arg(&remote)
+        .status()
+        .unwrap();
+    // A vault that already has entries is still offered syncing.
+    fs::remove_file(dir.join("secret-sync").join("local-only")).unwrap();
+    app.vault_modal = None;
+    app.on_key(key(KeyCode::Char('E')), 27, 70);
+    app.on_key(key(KeyCode::Char('a')), 27, 70);
+    app.on_paste("ANOTHER_KEY".into());
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    app.on_key(key(KeyCode::Char('y')), 27, 70);
+    app.on_paste(remote.display().to_string());
+    app.on_key(key(KeyCode::Tab), 27, 70);
+    app.on_paste(PASSWORD.into());
+    app.on_key(key(KeyCode::Tab), 27, 70);
+    app.on_paste(PASSWORD.into());
+    app.on_key(key(KeyCode::Enter), 27, 70);
+    wait(app);
+    assert!(app.sync_form.is_none(), "{}", app.message.0);
+
+    let other = dir.join("other").join("env.toml");
+    let url = remote.display().to_string();
+    let mut ask = |_| Ok(PASSWORD.to_string());
+    crate::secretsync::sync(&other, Some(&url), None, &mut ask).unwrap();
+    for (choice, expected) in [('t', "theirs-1"), ('m', "mine-2")] {
+        let n = &expected[expected.len() - 1..];
+        set(&other, &format!("theirs-{n}"));
+        crate::secretsync::sync(&other, None, None, &mut ask).unwrap();
+        set(env_file, &format!("mine-{n}"));
+        app.on_key(key(KeyCode::Char('s')), 27, 70);
+        wait(app);
+        let form = app.sync_form.as_ref().expect("asks which side wins");
+        assert_eq!(form.conflicts, ["SHARED_API_KEY"]);
+        app.on_key(key(KeyCode::Char(choice)), 27, 70);
+        wait(app);
+        assert!(app.sync_form.is_none(), "{}", app.message.0);
+        assert_eq!(value(env_file), expected);
+        // Bring the other PC level before the next round.
+        crate::secretsync::sync(&other, None, None, &mut ask).unwrap();
+    }
 }

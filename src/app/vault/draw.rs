@@ -1,3 +1,4 @@
+use super::sync::sync_state;
 use super::*;
 
 impl App {
@@ -11,13 +12,13 @@ impl App {
         };
         match (&m.kind, m.target) {
             (VaultKindState::Env { .. }, VaultTarget::AddForm) => {
-                " Environment Variable -> new project .env ".to_string()
+                " Secrets -> new project .env ".to_string()
             }
             (VaultKindState::Env { .. }, VaultTarget::Project(pi)) => {
-                format!(" Environment Variable -> {}/.env ", project_name(pi))
+                format!(" Secrets -> {}/.env · {} ", project_name(pi), sync_state())
             }
             (VaultKindState::Env { .. }, VaultTarget::VaultOnly) => {
-                " Environment Variable ".to_string()
+                format!(" Secrets · {} ", sync_state())
             }
             (VaultKindState::Skill { .. }, VaultTarget::AddForm) => {
                 " Shared Skills Vault -> new project ".to_string()
@@ -56,9 +57,9 @@ impl App {
                 " Shared References Vault ".to_string()
             }
             (VaultKindState::Model { .. }, VaultTarget::Project(pi)) => {
-                format!(" LLM Models -> {}/.env ", project_name(pi))
+                format!(" LLM Endpoints -> {}/.env ", project_name(pi))
             }
-            (VaultKindState::Model { .. }, _) => " LLM Models ".to_string(),
+            (VaultKindState::Model { .. }, _) => " LLM Endpoints ".to_string(),
             (VaultKindState::Server { .. }, _) => " Servers ".to_string(),
             (VaultKindState::Setting { .. }, VaultTarget::Project(pi)) => format!(
                 " Claude Settings -> {}/.claude/settings.local.json ",
@@ -66,6 +67,113 @@ impl App {
             ),
             (VaultKindState::Setting { .. }, _) => " Claude Settings ".to_string(),
         }
+    }
+
+    pub(crate) fn draw_sync_form(&self, f: &mut Frame) {
+        let Some(form) = &self.sync_form else {
+            return;
+        };
+        let area = f.area();
+        let w = area.width.min(76);
+        let mut lines: Vec<Line> = vec![Line::from("")];
+        let text = |t: &str| Line::from(format!("  {t}"));
+        if !form.conflicts.is_empty() {
+            lines.push(text("Changed both on this PC and on another one:"));
+            lines.push(text(&format!("  {}", form.conflicts.join(", "))));
+            lines.push(Line::from(""));
+            lines.push(Line::from(hint_spans(&[
+                ("m", "keep this PC's"),
+                ("t", "take the other PC's"),
+                ("Esc", "later"),
+            ])));
+        } else if form.offer {
+            lines.push(text("Use these secrets on your other PCs too?"));
+            lines.push(Line::from(""));
+            lines.push(Line::from(hint_spans(&[
+                ("y", "sync across PCs"),
+                ("n", "this PC only"),
+            ])));
+        } else {
+            if !form.connected {
+                lines.push(text(
+                    "1. Create an EMPTY PRIVATE repository (e.g. github.com/new),",
+                ));
+                lines.push(text("   without a README."));
+                lines.push(text(
+                    "2. git on this PC must be signed in (e.g. gh auth login).",
+                ));
+                lines.push(text("3. Fill in below. Use the same password on every PC."));
+                lines.push(Line::from(""));
+            }
+            let avail = usize::from(w).saturating_sub(22);
+            let dots = |i: &LineInput| {
+                let mut masked = LineInput::new();
+                masked.set(&"•".repeat(i.as_str().chars().count()));
+                masked
+            };
+            if !form.connected {
+                lines.push(render_editor_input_row(
+                    "Repository",
+                    12,
+                    &form.url,
+                    form.field == 0,
+                    avail,
+                ));
+            }
+            lines.push(render_editor_input_row(
+                "Password",
+                12,
+                &dots(&form.password),
+                form.field == 1,
+                avail,
+            ));
+            if !form.connected {
+                lines.push(render_editor_input_row_ph(
+                    "Repeat",
+                    12,
+                    &dots(&form.repeat),
+                    form.field == 2,
+                    avail,
+                    Some("first PC only"),
+                ));
+                lines.push(text("12+ characters. It cannot be recovered."));
+            }
+            lines.push(Line::from(""));
+            if form.busy {
+                lines.push(text("Connecting..."));
+            } else if !form.err.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    format!("  {}", form.err),
+                    Style::default().fg(Color::Red),
+                )));
+            } else {
+                lines.push(Line::from(hint_spans(&[
+                    ("Tab", "next"),
+                    ("Enter", "sync"),
+                    ("Esc", "cancel"),
+                ])));
+            }
+        }
+        // Room for a long git error to wrap.
+        let extra = if form.err.is_empty() { 2 } else { 6 };
+        let h = (lines.len() as u16 + extra).min(area.height);
+        let rect = Rect::new(
+            area.x + (area.width - w) / 2,
+            area.y + (area.height - h) / 2,
+            w,
+            h,
+        );
+        f.render_widget(ratatui::widgets::Clear, rect);
+        f.render_widget(
+            Paragraph::new(lines)
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .block(
+                    ratatui::widgets::Block::bordered()
+                        .title(" Sync secrets ")
+                        .border_style(Style::default().fg(Color::Cyan)),
+                ),
+            rect,
+        );
     }
 
     pub(crate) fn draw_vault_modal(&self, f: &mut Frame) {
@@ -686,9 +794,9 @@ impl App {
                 editor: Some(ed), ..
             } => (
                 if ed.editing_key.is_some() {
-                    " Edit Shared Env Var "
+                    " Edit Secret "
                 } else {
-                    " New Shared Env Var "
+                    " New Secret "
                 },
                 ed.editing_key.is_some(),
             ),
@@ -726,9 +834,9 @@ impl App {
                 editor: Some(ed), ..
             } => (
                 if ed.editing_name.is_some() {
-                    " Edit LLM Model "
+                    " Edit LLM Endpoint "
                 } else {
-                    " New LLM Model "
+                    " New LLM Endpoint "
                 },
                 ed.editing_name.is_some(),
             ),
@@ -1032,18 +1140,18 @@ pub(super) fn step_modal_sel(cur: usize, len: usize, up: bool) -> usize {
 fn vault_tab_line(m: &VaultModal) -> Line<'static> {
     let tabs: &[(&str, bool)] = if m.target == VaultTarget::AddForm {
         &[
-            ("E:Env", m.is_env()),
+            ("E:Secrets", m.is_env()),
             ("K:Skills", m.is_skill()),
             ("T:Tools", m.is_tool()),
             ("R:Refs", m.is_ref()),
         ]
     } else {
         &[
-            ("E:Env", m.is_env()),
+            ("E:Secrets", m.is_env()),
             ("K:Skills", m.is_skill()),
             ("T:Tools", m.is_tool()),
             ("R:Refs", m.is_ref()),
-            ("O:Models", m.is_model()),
+            ("O:Endpoints", m.is_model()),
             ("V:Srv", m.is_server()),
             ("C:Settings", m.is_setting()),
         ]

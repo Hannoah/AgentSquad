@@ -130,7 +130,7 @@ impl App {
             },
             Empty(&'static str),
             Blank,
-            MgmtHeader,
+            MgmtHeader(&'static str),
             MgmtItem {
                 idx: usize,
                 label: &'static str,
@@ -257,9 +257,13 @@ impl App {
         }
         rows_meta.push(SidebarRow::Blank);
         targets.push(None);
-        rows_meta.push(SidebarRow::MgmtHeader);
-        targets.push(None);
+        let mut section = "";
         for item in MGMT_ITEMS {
+            if item.section != section {
+                section = item.section;
+                rows_meta.push(SidebarRow::MgmtHeader(section));
+                targets.push(None);
+            }
             let open = match item.idx {
                 0 => self.procs.is_some(),
                 1 => self.vault_modal.as_ref().is_some_and(VaultModal::is_env),
@@ -325,9 +329,14 @@ impl App {
                         .style(Style::default().add_modifier(ratatui::style::Modifier::DIM)),
                 ),
                 SidebarRow::Blank => window.push(ListItem::new(Line::from(""))),
-                SidebarRow::MgmtHeader => {
+                SidebarRow::MgmtHeader(title) => {
+                    let short = match title {
+                        "Development Assets" => "Dev",
+                        "Settings" => "Set",
+                        _ => "Mgmt",
+                    };
                     window.push(ListItem::new(Line::from(Span::styled(
-                        if collapsed { "Mgmt" } else { "Management" },
+                        if collapsed { short } else { title },
                         Style::default()
                             .fg(Color::Gray)
                             .add_modifier(ratatui::style::Modifier::BOLD),

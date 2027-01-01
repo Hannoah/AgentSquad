@@ -876,6 +876,10 @@ pub(crate) struct App {
     /// Claude Code setting blocks (`C`).
     pub(crate) settings_vault: SettingVault,
     pub(crate) vault_modal: Option<VaultModal>,
+    /// The secrets sync dialog, drawn over the vault popup.
+    pub(crate) sync_form: Option<vault::SyncForm>,
+    /// Result of the sync running in the background, if one is.
+    pub(crate) sync_rx: Option<mpsc::Receiver<vault::SyncResult>>,
     /// Projects whose session is starting on a worker, each with the keys
     /// typed at it meanwhile (sent once the session is up).
     pub(crate) starting: HashMap<String, Vec<u8>>,
@@ -1069,6 +1073,8 @@ impl App {
             settings_vault,
             servers_vault,
             vault_modal: None,
+            sync_form: None,
+            sync_rx: None,
             starting: HashMap::new(),
             auto_restarts: HashMap::new(),
             start_tx,
@@ -1105,6 +1111,7 @@ impl App {
     /// True when any overlay popup (other than `Mode::Help` / `Mode::Add`) is open.
     pub(crate) fn has_overlay(&self) -> bool {
         self.vault_modal.is_some()
+            || self.sync_form.is_some()
             || self.palette.is_some()
             || self.show_notifications
             || self.history.is_some()
@@ -1131,10 +1138,11 @@ impl App {
     /// (no Korean prose composition needed), so the OS IME can temporarily
     /// switch to English to avoid holding consonants in a preedit box.
     pub(crate) fn wants_ascii_ime(&self) -> bool {
-        if self
-            .vault_modal
-            .as_ref()
-            .is_some_and(VaultModal::wants_text_input)
+        if self.sync_form.is_some()
+            || self
+                .vault_modal
+                .as_ref()
+                .is_some_and(VaultModal::wants_text_input)
             || self.quick_reply.as_ref().is_some_and(|q| q.typing)
             || self.gsearch.is_some()
             || self.history.as_ref().is_some_and(|h| h.typing)
@@ -1738,15 +1746,16 @@ impl App {
             self.finish_worktree(done);
             self.dirty = true;
         }
+        self.poll_sync();
         while let Ok((name, r)) = self.model_rx.try_recv() {
             let one_line = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
             self.message = match r {
                 Ok(reply) => (
-                    format!("Model {name} works: {}", one_line(reply)),
+                    format!("Endpoint {name} works: {}", one_line(reply)),
                     Notice::Info,
                 ),
                 Err(e) => (
-                    format!("Model {name} failed: {}", one_line(e)),
+                    format!("Endpoint {name} failed: {}", one_line(e)),
                     Notice::Error,
                 ),
             };
@@ -2590,7 +2599,8 @@ fn run_ui(c: Config, initial: Option<usize>, resume: Vec<usize>) -> Result<Optio
                     // 40 ms of another key is dropped and needs a second press.
                     let pasted = matches!(k.code, KeyCode::Enter | KeyCode::Tab)
                         && last_key.is_some_and(|t| t.elapsed() < PASTE_GAP)
-                        && app.vault_modal.as_ref().is_some_and(VaultModal::has_editor);
+                        && (app.sync_form.is_some()
+                            || app.vault_modal.as_ref().is_some_and(VaultModal::has_editor));
                     if !pasted {
                         app.on_key(k, rows, cols);
                     }

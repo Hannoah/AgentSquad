@@ -86,6 +86,7 @@ impl App {
             self.draw_add(f);
         }
         self.draw_vault_modal(f);
+        self.draw_sync_form(f);
         // Urgent warnings/errors stay visible as a compact top-right toast
         // when an input mode hides the status-bar message line.
         if matches!(
@@ -139,66 +140,78 @@ impl App {
 }
 
 pub(super) struct MgmtItem {
+    /// Sidebar heading; items of one section are listed together.
+    pub(super) section: &'static str,
     pub(super) idx: usize,
     pub(super) label: &'static str,
     pub(super) key: &'static str,
     pub(super) row_id: usize,
 }
 
+/// In sidebar order, which is also the arrow-key order.
 pub(super) const MGMT_ITEMS: [MgmtItem; 9] = [
     MgmtItem {
-        idx: 0,
-        label: "Memory monitor",
-        key: "M",
-        row_id: MEMORY_ROW,
-    },
-    MgmtItem {
-        idx: 1,
-        label: "Environment variables",
-        key: "E",
-        row_id: ENV_ROW,
-    },
-    MgmtItem {
+        section: "Development Assets",
         idx: 2,
         label: "Skills",
         key: "K",
         row_id: SKILLS_ROW,
     },
     MgmtItem {
+        section: "Development Assets",
         idx: 3,
         label: "Tools",
         key: "T",
         row_id: TOOLS_ROW,
     },
     MgmtItem {
+        section: "Development Assets",
         idx: 4,
         label: "References",
         key: "R",
         row_id: REFS_ROW,
     },
     MgmtItem {
+        section: "Development Assets",
         idx: 5,
         label: "Lessons",
         key: "L",
         row_id: LESSONS_ROW,
     },
     MgmtItem {
+        section: "Development Assets",
+        idx: 1,
+        label: "Secrets",
+        key: "E",
+        row_id: ENV_ROW,
+    },
+    MgmtItem {
+        section: "Development Assets",
         idx: 6,
-        label: "LLM models",
+        label: "LLM endpoints",
         key: "O",
         row_id: MODELS_ROW,
     },
     MgmtItem {
+        section: "Settings",
+        idx: 8,
+        label: "Claude settings",
+        key: "C",
+        row_id: SETTINGS_ROW,
+    },
+    MgmtItem {
+        section: "Settings",
         idx: 7,
         label: "Servers",
         key: "V",
         row_id: SERVERS_ROW,
     },
     MgmtItem {
-        idx: 8,
-        label: "Claude settings",
-        key: "C",
-        row_id: SETTINGS_ROW,
+        section: "Management",
+        idx: 0,
+        label: "Memory monitor",
+        key: "M",
+        row_id: MEMORY_ROW,
     },
 ];
 

@@ -23,6 +23,10 @@ impl App {
             return;
         }
         self.sel = None;
+        if self.sync_form.is_some() {
+            self.key_sync_form(k);
+            return;
+        }
         if self.vault_modal.is_some() {
             self.key_vault_modal(k);
             return;
@@ -717,20 +721,24 @@ impl App {
         if !matches!(k.code, KeyCode::Char(c) if c.is_ascii_digit()) {
             self.jump_buf.clear();
         }
-        const MGMT_LAST: usize = 8;
+        // Arrows follow the sidebar order, not the row numbers.
+        let items = &super::draw::MGMT_ITEMS;
+        let (first, last) = (items[0].idx, items[items.len() - 1].idx);
         if let Some(m) = self.mgmt_sel {
             match k.code {
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('n') => {
-                    self.mgmt_sel = (m < MGMT_LAST).then_some(m + 1);
+                    let pos = items.iter().position(|it| it.idx == m);
+                    self.mgmt_sel = pos.and_then(|p| items.get(p + 1)).map(|it| it.idx);
                     if self.mgmt_sel.is_none() && self.order.is_empty() {
-                        self.mgmt_sel = Some(0);
+                        self.mgmt_sel = Some(first);
                     }
                     self.selected = 0;
                 }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('p') => {
-                    self.mgmt_sel = m.checked_sub(1);
+                    let pos = items.iter().position(|it| it.idx == m);
+                    self.mgmt_sel = pos.and_then(|p| p.checked_sub(1)).map(|p| items[p].idx);
                     if self.mgmt_sel.is_none() && self.order.is_empty() {
-                        self.mgmt_sel = Some(MGMT_LAST);
+                        self.mgmt_sel = Some(last);
                     }
                     self.selected = self.order.len().saturating_sub(1);
                 }
@@ -774,14 +782,14 @@ impl App {
                 if self.selected + 1 < self.order.len() {
                     self.selected += 1;
                 } else {
-                    self.mgmt_sel = Some(0);
+                    self.mgmt_sel = Some(first);
                 }
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('p') => {
                 if self.selected > 0 && !self.order.is_empty() {
                     self.selected -= 1;
                 } else {
-                    self.mgmt_sel = Some(MGMT_LAST);
+                    self.mgmt_sel = Some(last);
                 }
             }
             KeyCode::Tab if !self.order.is_empty() => self.jump_attention(),

@@ -2,7 +2,7 @@
 //! repository that only ever holds it encrypted.
 
 use crate::config::atomic_write_bytes;
-use crate::envvault::{load_env_from, save_env_to, EnvEntry, EnvVault};
+use crate::envvault::{load_env_from, propagate_env, read_dotenv, save_env_to, EnvEntry, EnvVault};
 use anyhow::{bail, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -21,6 +21,86 @@ const SALT: usize = 16;
 const NONCE: usize = 24;
 const FILE: &str = "secrets.bin";
 pub const MIN_PASSWORD: usize = 12;
+/// What the TUI's `ask` answers when no password was typed yet.
+pub const NEED_PASSWORD: &str = "The vault password is needed";
+
+thread_local! {
+    static NEVER_PROMPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make git on this thread fail instead of asking for credentials.
+pub fn never_prompt() {
+    NEVER_PROMPT.set(true);
+}
+
+/// Keys changed differently here and on the remote; nothing was written.
+#[derive(Debug)]
+pub struct Conflict(pub Vec<String>);
+
+impl std::fmt::Display for Conflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Changed both here and on the remote: {}. Nothing was changed. \
+             Run again with --mine or --theirs.",
+            self.0.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for Conflict {}
+
+fn local_only_marker(env_file: &Path) -> std::path::PathBuf {
+    env_file.with_file_name("secret-sync").join("local-only")
+}
+
+/// Whether saving a new secret should bring up syncing.
+pub fn should_offer(env_file: &Path) -> bool {
+    !connected(env_file) && !local_only_marker(env_file).exists()
+}
+
+/// Remember "this PC only", so it is not offered again.
+pub fn keep_local(env_file: &Path) -> Result<()> {
+    atomic_write_bytes(&local_only_marker(env_file), b"", true)
+}
+
+pub fn git_installed() -> bool {
+    crate::updater::quiet("git")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Whether this PC has synced the vault in `env_file` before.
+pub fn connected(env_file: &Path) -> bool {
+    env_file
+        .with_file_name("secret-sync")
+        .join("synced")
+        .exists()
+}
+
+/// Bring project `.env` files along with a sync. Only files still holding the
+/// old value follow; a value a project set for itself is left alone.
+pub fn propagate<'a>(changes: &Changes, dirs: impl IntoIterator<Item = &'a Path>) -> Vec<String> {
+    let dirs: Vec<&Path> = dirs.into_iter().collect();
+    let mut errors = Vec::new();
+    for (key, old, new) in changes {
+        let Some(old) = old else {
+            continue;
+        };
+        let holders = dirs
+            .iter()
+            .copied()
+            .filter(|d| read_dotenv(d).get(key) == Some(old));
+        let entry = new.clone().map(|value| EnvEntry {
+            key: key.clone(),
+            value,
+        });
+        errors.extend(propagate_env(holders, key, entry.as_ref()).1);
+    }
+    errors
+}
 
 type Vars = BTreeMap<String, String>;
 
@@ -160,7 +240,15 @@ fn merge(
 }
 
 fn run_git(repo: &Path, args: &[&str]) -> Result<Output> {
-    Command::new("git")
+    let mut cmd = Command::new("git");
+    if NEVER_PROMPT.get() {
+        cmd.stdin(std::process::Stdio::null())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    }
+    cmd
         // Hooks, signing and line-ending rewrites have no place in this repo.
         .args(["-c", "core.hooksPath=.git/no-hooks"])
         .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
@@ -168,7 +256,7 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<Output> {
         .args(args)
         .current_dir(repo)
         .output()
-        .context("Cannot run git")
+        .context("Cannot run git. Install it from https://git-scm.com and try again")
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -191,7 +279,12 @@ fn text(bytes: Vec<u8>) -> String {
 fn prepare_repo(repo: &Path, url: Option<&str>) -> Result<()> {
     if !repo.join(".git").exists() {
         if url.is_none() {
-            bail!("Not set up yet. Run: squad env sync <private-git-repo-url>");
+            bail!(
+                "Not set up yet.\n\
+                 1. Create an empty private repository (e.g. github.com/new), without a README.\n\
+                 2. Sign in to git on this PC (e.g. `gh auth login`).\n\
+                 3. Run: squad secret sync <repository-url>"
+            );
         }
         fs::create_dir_all(repo)?;
         git(repo, &["init", "-q"])?;
@@ -211,7 +304,10 @@ fn prepare_repo(repo: &Path, url: Option<&str>) -> Result<()> {
 
 /// Fetch and return the remote commit, None for a brand new repository.
 fn fetch(repo: &Path) -> Result<Option<String>> {
-    git(repo, &["fetch", "-q", "--prune", "origin"])?;
+    git(repo, &["fetch", "-q", "--prune", "origin"]).context(
+        "Cannot reach the repository. Check the URL and that git on this PC is signed in \
+         (e.g. `gh auth login`)",
+    )?;
     let head = run_git(repo, &["rev-parse", "-q", "--verify", "origin/main"])?;
     if !head.status.success() {
         if !git(repo, &["ls-remote", "--heads", "origin"])?.is_empty() {
@@ -297,13 +393,7 @@ pub fn sync(
             )?,
             None => Vars::new(),
         };
-        let merged = merge(&base, &start, &theirs, prefer).map_err(|keys| {
-            anyhow::anyhow!(
-                "Changed both here and on the remote: {}. Nothing was changed. \
-                 Run again with --mine or --theirs.",
-                keys.join(", ")
-            )
-        })?;
+        let merged = merge(&base, &start, &theirs, prefer).map_err(Conflict)?;
         if let Some(commit) = remote.as_ref().filter(|_| merged == theirs) {
             break (merged, commit.clone());
         }

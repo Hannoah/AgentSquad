@@ -599,13 +599,14 @@ impl App {
                     .and_then(|ri| self.models_vault.models.get(ri))
                     .cloned()
                 {
-                    self.message = (format!("Testing model {}...", m.name), Notice::Info);
+                    self.message = (format!("Testing endpoint {}...", m.name), Notice::Info);
                     let tx = self.model_tx.clone();
                     std::thread::spawn(move || {
                         let _ = tx.send((m.name.clone(), models::test_model(&m)));
                     });
                 }
             }
+            KeyCode::Char('s') if modal.is_env() => self.start_sync_from_vault(),
             KeyCode::Char('a' | 'n') => modal.open_blank_editor(),
             KeyCode::Char('e') if len > 0 => {
                 if let Some(ri) = real_sel {
@@ -639,6 +640,7 @@ impl App {
                         self.add.env.remove(target_name);
                         modal.sel = modal.sel.min(self.env_vault.vars.len().saturating_sub(1));
                         self.propagate_env_change(modal, target_name, None);
+                        self.remind_unsent();
                     }
                     Err(e) => self.message = (format!("Save failed: {e:#}"), Notice::Error),
                 }

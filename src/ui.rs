@@ -119,7 +119,7 @@ pub fn help_lines() -> Vec<&'static str> {
         "Enter      open session (starts it if stopped)",
         "Click, drag  focus a project or the pane; drag copies text",
         "Right-click  quick actions menu (from a terminal too)",
-        "j/k, Tab   select (Management too) / next needing attention",
+        "j/k, Tab   select (menu too) / next needing attention",
         "1-9, Home/End  jump (type 2 digits past 9) / first / last",
         "PgUp/PgDn  scroll history (Shift+ inside a terminal)",
         "Sessions",
@@ -130,9 +130,9 @@ pub fn help_lines() -> Vec<&'static str> {
         "Agents & Worktrees",
         "u, o, b    commander / order all / brief (.squad/)",
         "W, J       new worktree agent / merge worktree back",
-        "Vaults & Management",
-        "E/K/T/R    env / skills / tools / references",
-        "O, V, C    LLM models / servers / Claude settings",
+        "Assets, Settings, Management",
+        "E/K/T/R    secrets / skills / tools / references",
+        "O, V, C    LLM endpoints / servers / Claude settings",
         "M, L       memory monitor / lessons",
         "Search & Views",
         "/, F/Ctrl+F  filter (text, is:waiting…) / find in session",
@@ -554,9 +554,9 @@ fn context_menu_items_base(running: bool) -> Vec<(char, &'static str)> {
     };
     items.extend([
         ('e', "Edit project…"),
-        ('O', "LLM model…"),
+        ('O', "LLM endpoint…"),
         ('C', "Claude settings…"),
-        ('E', "Environment variables…"),
+        ('E', "Secrets…"),
         ('K', "Skills…"),
         ('T', "Tools…"),
         ('R', "References…"),
@@ -1013,8 +1013,8 @@ Usage:
                                                      Register project (path optional for services;
                                                      --create makes folder, --env/--skill/--tool/--ref attach items,
                                                      --restart-on-crash restarts a crashed service a few times)
-  squad env <list|set KEY VAL|remove KEY|apply proj|unapply proj KEY...>
-                                                     Manage shared env vars and apply to .env
+  squad secret <list|set KEY VAL|remove KEY|apply proj|unapply proj KEY...|sync [URL]>
+                                                     Manage secrets, apply to .env, sync across PCs
   squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply proj|unapply proj NAME...>
                                                      Manage shared skills (.agents/skills + .claude/skills)
   squad tools <list|add NAME [--kind mcp|cli] [--desc D] [--env K=V] -- CMD|remove NAME|apply proj|unapply proj NAME...>
