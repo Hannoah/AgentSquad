@@ -1,6 +1,6 @@
 [package]
 name = "agentsquad"
-version = "0.15.82"
+version = "0.15.83"
 edition = "2021"
 description = "Lightweight project-based terminal session manager"
 license = "MIT"
@@ -23,6 +23,9 @@ vt100 = "0.18"
 unicode-width = "0.2"
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -44,6 +47,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_Ime",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Key derivation is deliberately heavy; unoptimized it stalls the tests.
+[profile.dev.package.argon2]
+opt-level = 3
 
 [profile.release]
 lto = true

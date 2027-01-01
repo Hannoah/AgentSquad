@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.82 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.83 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.82
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.83
 ```
 
 To install elsewhere:
@@ -250,7 +250,7 @@ other keyboard layouts, use that setting or `Ctrl+Q` then the digit.
 squad                                                              Open the manager
 squad add [<path>] [--kind agent|service] [--autostart] [--restart-on-crash] [--ledger] [--create] [--under <commander>] [--env KEY] [--skill NAME] [--tool NAME] [--ref NAME] [-- command args...]
                                                                    Register a project (path optional for services)
-squad env <list|set KEY VAL|remove KEY|apply <proj>|unapply <proj> KEY...>
+squad env <list|set KEY VAL|remove KEY|apply <proj>|unapply <proj> KEY...|sync [URL] [--mine|--theirs]>
                                                                    Manage shared env vars and project .env
 squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply <proj> [NAME...] [--force]|unapply <proj> NAME...>
                                                                    Manage shared skills (.agents/skills + .claude/skills)
@@ -269,6 +269,26 @@ squad completion <powershell|bash>                                 Print shell c
 squad --version
 squad --help
 ```
+
+## Share env vars between PCs
+
+`squad env sync` keeps the env vault (`env.toml`) the same on every PC through a
+private git repository of yours that holds it only encrypted. Nothing changes
+unless you run it.
+
+1. Create an **empty private** repository used for nothing else.
+2. On the first PC: `squad env sync <repo-url>` and choose a password (12+ characters).
+3. On every other PC (signed in to git): the same command with the same password.
+4. From then on, `squad env sync` sends and receives changes. The password is not
+   asked again on that PC.
+
+- A key changed on both sides stops the sync; choose with `--mine` or `--theirs`.
+- Project `.env` files that still hold the old value are updated with the new one.
+- There is no password recovery. Anyone who gets the repository can keep guessing
+  the password, so make it long. Old versions stay in git history: if the password
+  leaks, replace the tokens themselves.
+- On each PC `env.toml` and the cached key (`secret-sync/key`) are plain files
+  readable by your user account. Only the env vault is synced, not model tokens.
 
 Notes:
 

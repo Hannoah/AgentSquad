@@ -13,6 +13,7 @@ pub mod ledger;
 pub mod models;
 pub mod pathpick;
 pub mod refs;
+pub mod secretsync;
 pub mod select;
 pub mod session;
 pub mod skills;

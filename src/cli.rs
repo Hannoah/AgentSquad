@@ -13,7 +13,9 @@ use crate::config::{
 };
 use crate::ui::{cli_help, empty_list_hint, list_table};
 use crate::updater::{install_update, is_newer, latest_tag_result};
-use crate::{completion, config, envvault, knowledge, ledger, refs, skills, tools, updater};
+use crate::{
+    completion, config, envvault, knowledge, ledger, refs, secretsync, skills, tools, updater,
+};
 
 pub(crate) fn parse_update_args(args: &[String]) -> Result<bool> {
     match args {
@@ -465,7 +467,7 @@ fn report_env_propagation(
 
 fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
     const USAGE: &str =
-        "Usage: squad env <list | set KEY VALUE | remove KEY | apply <project> [KEY...] | unapply <project> KEY...>";
+        "Usage: squad env <list | set KEY VALUE | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let vault = envvault::load_env()?;
@@ -531,6 +533,55 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             let p = find_project(c, name)?;
             let removed = envvault::remove_dotenv(&p.path, &args[2..])?;
             println!("Updated {}/.env (-{removed} removed)", p.name);
+            Ok(())
+        }
+        Some("sync") => {
+            let (mut url, mut prefer) = (None, None);
+            for arg in &args[1..] {
+                match arg.as_str() {
+                    "--mine" => prefer = Some(secretsync::Prefer::Mine),
+                    "--theirs" => prefer = Some(secretsync::Prefer::Theirs),
+                    a if url.is_none() && !a.starts_with('-') => url = Some(a),
+                    _ => bail!("{USAGE}"),
+                }
+            }
+            let mut ask = |new: bool| {
+                if !new {
+                    return secretsync::read_password("Vault password");
+                }
+                let first = secretsync::read_password(&format!(
+                    "New vault password ({}+ characters, cannot be recovered)",
+                    secretsync::MIN_PASSWORD
+                ))?;
+                if first != secretsync::read_password("Repeat it")? {
+                    bail!("The passwords differ");
+                }
+                Ok(first)
+            };
+            let changes = secretsync::sync(&envvault::env_path()?, url, prefer, &mut ask)?;
+            println!("Synced ({} local change(s))", changes.len());
+            // Only .env files still holding the old value follow it; a value a
+            // project set for itself is left alone.
+            for (key, old, new) in changes {
+                let Some(old) = old else {
+                    println!("  + {key}");
+                    continue;
+                };
+                println!("  {} {key}", if new.is_some() { "~" } else { "-" });
+                let dirs = c
+                    .projects
+                    .iter()
+                    .map(|p| p.path.as_path())
+                    .filter(|d| envvault::read_dotenv(d).get(&key) == Some(&old));
+                let entry = new.map(|value| envvault::EnvEntry {
+                    key: key.clone(),
+                    value,
+                });
+                let (_, errors) = envvault::propagate_env(dirs, &key, entry.as_ref());
+                if !errors.is_empty() {
+                    eprintln!(".env update failed: {}", errors.join("; "));
+                }
+            }
             Ok(())
         }
         Some(_) => bail!("{USAGE}"),
