@@ -378,7 +378,7 @@ fn rewrite(
     if same(&root, &old) {
         return Ok(false);
     }
-    atomic_write_bytes(&file, root.to_pretty().as_bytes(), false)?;
+    atomic_write_bytes(&file, root.to_pretty().as_bytes(), true)?;
     let _ = crate::ledger::exclude_entry_from_git(dir, ".claude/settings.local.json");
     Ok(true)
 }

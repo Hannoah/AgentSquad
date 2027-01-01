@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.85 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.86 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.85
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.86
 ```
 
 To install elsewhere:
@@ -270,11 +270,12 @@ squad --version
 squad --help
 ```
 
-## Share secrets between PCs
+## Share secrets and shared lists between PCs
 
-`squad secret sync` keeps your secrets (`env.toml`) the same on every PC through a
-private git repository of yours that holds it only encrypted. Nothing changes
-unless you run it.
+`squad secret sync` keeps your secrets (`env.toml`), lessons (`memory/`), skills,
+Claude settings blocks and references the same on every PC through a private git
+repository of yours that holds them only encrypted. Nothing changes unless you run
+it. Update squad on **every** PC first: an older one cannot read what a newer one sends.
 In the app: open Secrets (`E`) and press `s`; saving your first secret also offers it.
 (`squad env` still works as the old name of `squad secret`.)
 
@@ -284,13 +285,18 @@ In the app: open Secrets (`E`) and press `s`; saving your first secret also offe
 4. From then on, `squad secret sync` sends and receives changes. The password is not
    asked again on that PC.
 
-- A key changed on both sides stops the sync; choose with `--mine` or `--theirs`.
+- Lessons are never deleted by a sync (retiring one does sync). A skill's files go
+  into `synced-skills/` on the other PCs and later edits belong there; skills over
+  1 MiB stay local. Projects keep their installed copy of a skill or reference
+  until you apply it again; a changed Claude settings block updates the projects
+  that hold it. Skills and settings can run code: share the repository with nobody.
+- An entry changed on both sides stops the sync; choose with `--mine` or `--theirs`.
 - Project `.env` files that still hold the old value are updated with the new one.
 - There is no password recovery. Anyone who gets the repository can keep guessing
   the password, so make it long. Old versions stay in git history: if the password
   leaks, replace the tokens themselves.
 - On each PC `env.toml` and the cached key (`secret-sync/key`) are plain files
-  readable by your user account. Only secrets are synced, not LLM endpoint tokens.
+  readable by your user account. LLM endpoints, Tools and Servers are not synced.
 
 Notes:
 

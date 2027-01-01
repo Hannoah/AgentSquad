@@ -173,9 +173,48 @@ pub fn append_entry(
     } else {
         echoed_prompts(t)
     };
-    append_entry_with_prompts(dir, t, files, commits, transcript, &prompts, offset_secs)
+    append_entry_with_prompts(
+        dir,
+        t,
+        files,
+        commits,
+        transcript,
+        &prompts,
+        offset_secs,
+        &[],
+    )
 }
 
+/// The registered secret values, LLM tokens and tool env values: none of them
+/// belongs in a log. Longest first, so one holding another goes whole.
+fn known_secrets() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(v) = crate::envvault::load_env() {
+        out.extend(v.vars.into_iter().map(|e| e.value));
+    }
+    if let Ok(v) = crate::models::load_models() {
+        out.extend(v.models.into_iter().map(|m| m.token));
+    }
+    if let Ok(v) = crate::tools::load_tools() {
+        out.extend(v.tools.into_iter().flat_map(|t| t.env.into_values()));
+    }
+    out
+}
+
+// ponytail: exact matches only, so a value the screen wrapped across two lines
+// gets through; short values are left, they would mangle ordinary words.
+pub(crate) fn redact(text: String, secrets: &[String]) -> String {
+    let mut found: Vec<&String> = secrets
+        .iter()
+        .filter(|s| s.len() >= 8 && text.contains(s.as_str()))
+        .collect();
+    found.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    found
+        .into_iter()
+        .fold(text.clone(), |t, s| t.replace(s.as_str(), "••••"))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn append_entry_with_prompts(
     dir: &Path,
     t: &Task,
@@ -184,24 +223,24 @@ fn append_entry_with_prompts(
     transcript: Option<&str>,
     prompts: &[&str],
     offset_secs: i64,
+    secrets: &[String],
 ) -> Option<PathBuf> {
     fs::create_dir_all(dir).ok()?;
     let ended = t.started + t.took;
     let path = dir.join(daily_name(ended, offset_secs));
     let needs_header = fs::metadata(&path).map_or(true, |m| m.len() == 0);
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .ok()?;
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).append(true);
+    // Whole conversations: for this user only.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&path).ok()?;
     if needs_header {
         f.write_all(daily_header(&t.project, ended, offset_secs).as_bytes())
             .ok()?;
     }
-    f.write_all(
-        render_section_with_prompts(t, files, commits, transcript, prompts, offset_secs).as_bytes(),
-    )
-    .ok()?;
+    let section = render_section_with_prompts(t, files, commits, transcript, prompts, offset_secs);
+    f.write_all(redact(section, secrets).as_bytes()).ok()?;
     Some(path)
 }
 
@@ -662,6 +701,7 @@ fn file(t: &Task) {
         transcript.as_deref(),
         &prompts,
         crate::sys::utc_offset_secs(),
+        &known_secrets(),
     );
 }
 

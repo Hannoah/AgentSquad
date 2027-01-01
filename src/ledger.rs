@@ -632,7 +632,7 @@ pub fn install_claude_settings(project: &Path) -> Option<PathBuf> {
     }
     let new = root.to_pretty();
     if new != old {
-        if crate::config::atomic_write_bytes(&file, new.as_bytes(), false).is_err() {
+        if crate::config::atomic_write_bytes(&file, new.as_bytes(), true).is_err() {
             return None;
         }
         let _ = exclude_entry_from_git(project, ".claude/settings.local.json");

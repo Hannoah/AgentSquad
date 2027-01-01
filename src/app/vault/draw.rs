@@ -88,6 +88,7 @@ impl App {
             ])));
         } else if form.offer {
             lines.push(text("Use these secrets on your other PCs too?"));
+            lines.push(text("Lessons, skills, settings and references go along."));
             lines.push(Line::from(""));
             lines.push(Line::from(hint_spans(&[
                 ("y", "sync across PCs"),
@@ -169,7 +170,7 @@ impl App {
                 .wrap(ratatui::widgets::Wrap { trim: false })
                 .block(
                     ratatui::widgets::Block::bordered()
-                        .title(" Sync secrets ")
+                        .title(" Sync across PCs ")
                         .border_style(Style::default().fg(Color::Cyan)),
                 ),
             rect,

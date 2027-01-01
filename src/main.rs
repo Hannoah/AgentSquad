@@ -17,6 +17,7 @@ pub mod secretsync;
 pub mod select;
 pub mod session;
 pub mod skills;
+pub mod syncassets;
 pub mod sys;
 pub mod tools;
 pub mod ui;

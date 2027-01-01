@@ -355,3 +355,10 @@ fn two_claude_transcripts_in_same_folder_keep_separate_cursors() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn registered_secrets_are_blanked_in_the_log() {
+    let secrets = ["sk-abcdefgh".to_string(), "abc".to_string()];
+    let out = crate::history::redact("key sk-abcdefgh and abc".into(), &secrets);
+    assert_eq!(out, "key •••• and abc");
+}

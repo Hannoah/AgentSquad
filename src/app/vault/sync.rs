@@ -2,10 +2,10 @@
 //! and the background run.
 
 use super::*;
-use crate::secretsync::{self, Changes, Conflict, Prefer};
+use crate::secretsync::{self, Conflict, Prefer, Synced};
 use std::sync::mpsc;
 
-pub(crate) type SyncResult = Result<Changes, SyncError>;
+pub(crate) type SyncResult = Result<Synced, SyncError>;
 
 pub(crate) struct SyncError {
     message: String,
@@ -118,7 +118,7 @@ impl App {
         }
         let (tx, rx) = mpsc::channel();
         self.sync_rx = Some(rx);
-        self.set_message("Syncing secrets...", Notice::Info);
+        self.set_message("Syncing...", Notice::Info);
         std::thread::spawn(move || {
             // The TUI owns the terminal: git must fail rather than prompt.
             secretsync::never_prompt();
@@ -165,20 +165,50 @@ impl App {
         self.add.env.retain(|k| known.contains(k));
         if let Some(mut modal) = self.vault_modal.take() {
             let dir = self.target_dir(modal.target);
-            if let VaultKindState::Env { project_dotenv, .. } = &mut modal.kind {
-                *project_dotenv = dir.map(|d| envvault::read_dotenv(&d)).unwrap_or_default();
-                modal.picked.retain(|k| known.contains(k));
-                modal.initial_picked.retain(|k| known.contains(k));
-                modal.sel = modal.sel.min(known.len());
+            let names: Option<BTreeSet<String>> = match &mut modal.kind {
+                VaultKindState::Env { project_dotenv, .. } => {
+                    *project_dotenv = dir.map(|d| envvault::read_dotenv(&d)).unwrap_or_default();
+                    Some(known.clone())
+                }
+                VaultKindState::Skill { .. } => Some(
+                    self.skills_vault
+                        .skills
+                        .iter()
+                        .map(|s| s.name.clone())
+                        .collect(),
+                ),
+                VaultKindState::Ref { .. } => Some(
+                    self.refs_vault
+                        .references
+                        .iter()
+                        .map(|r| r.name.clone())
+                        .collect(),
+                ),
+                VaultKindState::Setting { .. } => Some(
+                    self.settings_vault
+                        .settings
+                        .iter()
+                        .map(|s| s.name.clone())
+                        .collect(),
+                ),
+                _ => None,
+            };
+            if let Some(names) = names {
+                modal.picked.retain(|k| names.contains(k));
+                modal.initial_picked.retain(|k| names.contains(k));
+                modal.sel = modal.sel.min(names.len());
             }
             self.vault_modal = Some(modal);
         }
-        if errors.is_empty() {
-            let n = changes.len();
-            self.set_message(format!("Secrets synced ({n} change(s) here)"), Notice::Info);
-        } else {
+        if !errors.is_empty() {
             let all = errors.join("; ");
-            self.set_message(format!(".env update failed: {all}"), Notice::Error);
+            self.set_message(format!("Project update failed: {all}"), Notice::Error);
+        } else if !changes.skipped.is_empty() {
+            let all = changes.skipped.join(", ");
+            self.set_message(format!("Synced, but could not read: {all}"), Notice::Warn);
+        } else {
+            let n = changes.len();
+            self.set_message(format!("Synced ({n} change(s) here)"), Notice::Info);
         }
     }
 

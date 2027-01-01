@@ -190,3 +190,23 @@ fn remove_tools_matches_case_insensitively() {
     assert!(!proj.join(".mcp.json").exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_config_with_tokens_is_private_and_kept_out_of_commits() {
+    use crate::tools::write_mcp_config;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("squad-test-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".git/info")).unwrap();
+    let excluded = || std::fs::read_to_string(dir.join(".git/info/exclude")).unwrap_or_default();
+    let mode = |f: &str| std::fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o077;
+
+    write_mcp_config(&dir.join(".mcp.json"), b"{}", false).unwrap();
+    assert!(!excluded().contains(".mcp.json"));
+    write_mcp_config(&dir.join(".mcp.json"), b"{}", true).unwrap();
+    write_mcp_config(&dir.join(".codex/config.toml"), b"", true).unwrap();
+    assert_eq!((mode(".mcp.json"), mode(".codex/config.toml")), (0, 0));
+    assert!(excluded().contains(".mcp.json") && excluded().contains(".codex/config.toml"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

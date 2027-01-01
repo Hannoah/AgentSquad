@@ -23,6 +23,8 @@ pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 pub const BIN: &str = if cfg!(windows) { "squad.exe" } else { "squad" };
 pub(crate) const CURL: &str = if cfg!(windows) { "curl.exe" } else { "curl" };
 const TAR: &str = if cfg!(windows) { "tar.exe" } else { "tar" };
+/// Neither a request nor a redirect may leave https.
+const HTTPS_ONLY: [&str; 4] = ["--proto", "=https", "--proto-redir", "=https"];
 /// Where curl writes a body we discard.
 const NULL_DEV: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// How long a successful update check is reused (and how often the
@@ -143,6 +145,7 @@ pub fn latest_tag() -> Option<String> {
 /// Like `latest_tag`, but says why a check failed (for `squad update`).
 pub fn latest_tag_result() -> Result<String> {
     let out = quiet(system_tool(CURL))
+        .args(HTTPS_ONLY)
         .args(["-sL", "-m", "10", "-o", NULL_DEV, "-w", "%{url_effective}"])
         .arg(format!("https://github.com/{REPO}/releases/latest"))
         .output()
@@ -232,6 +235,7 @@ pub fn cleanup_old_binaries() {
 /// (HTTP status or what curl could not do) instead of a bare "failed".
 fn download(url: &str, dest: &Path, timeout_secs: &str) -> Result<()> {
     let out = quiet(system_tool(CURL))
+        .args(HTTPS_ONLY)
         .args(["-fsSL", "-m", timeout_secs, "-w", "%{http_code}", "-o"])
         .arg(dest)
         .arg(url)

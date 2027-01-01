@@ -24,7 +24,7 @@ impl World {
         fs::create_dir_all(&d).unwrap();
         d.join("env.toml")
     }
-    fn sync(&self, env: &Path, prefer: Option<Prefer>) -> Result<Changes> {
+    fn sync(&self, env: &Path, prefer: Option<Prefer>) -> Result<Synced> {
         sync(env, Some(&self.url), prefer, &mut |_| Ok(PASSWORD.into()))
     }
 }
@@ -208,4 +208,181 @@ fn batch_ssh_keeps_the_users_command() {
     );
     assert!(batch_ssh(Some("\"C:/Open SSH/ssh.exe\" -i k"), false).is_some());
     assert_eq!(batch_ssh(Some("plink -batch"), false), None);
+}
+
+fn lesson(env: &Path, name: &str) -> PathBuf {
+    env.with_file_name("memory").join(name)
+}
+
+#[test]
+fn lists_and_lessons_travel_with_the_secrets() {
+    let w = World::new("assets");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    set(&a, &[("K", "v")]);
+    // A remote written before the other lists were synced upgrades in place.
+    w.sync(&a, None).unwrap();
+    let source = w.root.join("original");
+    fs::create_dir_all(source.join("scripts")).unwrap();
+    fs::write(source.join("SKILL.md"), "# s\n").unwrap();
+    fs::write(source.join("scripts/run.bin"), [0u8, 255, 1]).unwrap();
+    fs::write(
+        a.with_file_name("skills.toml"),
+        format!(
+            "[[skills]]\nname = \"s\"\nsource_path = '{}'\n",
+            source.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        a.with_file_name("references.toml"),
+        "[[references]]\nname = \"docs\"\nurl = \"https://example.com\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(a.with_file_name("memory")).unwrap();
+    fs::write(lesson(&a, "one.md"), "# one\n").unwrap();
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+
+    let managed = b.with_file_name("synced-skills").join("s");
+    assert_eq!(
+        fs::read(managed.join("scripts/run.bin")).unwrap(),
+        [0u8, 255, 1]
+    );
+    assert_eq!(fs::read_to_string(lesson(&b, "one.md")).unwrap(), "# one\n");
+    assert!(b.with_file_name("references.toml").exists());
+    // Nothing left to exchange.
+    assert!(w.sync(&a, None).unwrap().is_empty());
+    assert!(w.sync(&b, None).unwrap().is_empty());
+
+    // A lost folder or file is refilled, never sent on as a deletion.
+    fs::remove_dir_all(b.with_file_name("memory")).unwrap();
+    fs::remove_file(b.with_file_name("references.toml")).unwrap();
+    w.sync(&b, None).unwrap();
+    assert!(lesson(&b, "one.md").exists());
+    assert!(b.with_file_name("references.toml").exists());
+
+    // Retiring moves the lesson on the other PC too.
+    fs::create_dir_all(lesson(&b, "retired")).unwrap();
+    fs::rename(lesson(&b, "one.md"), lesson(&b, "retired/one.md")).unwrap();
+    w.sync(&b, None).unwrap();
+    w.sync(&a, None).unwrap();
+    assert!(!lesson(&a, "one.md").exists() && lesson(&a, "retired/one.md").exists());
+
+    // An unreadable source is reported, not deleted, and stays untouched.
+    fs::rename(&source, w.root.join("moved")).unwrap();
+    let done = w.sync(&a, None).unwrap();
+    assert_eq!(done.skipped, ["skill/s"]);
+    assert!(done.is_empty());
+    assert!(w.sync(&b, None).unwrap().is_empty());
+}
+
+#[test]
+fn remote_entries_cannot_name_files_outside_their_folder() {
+    let w = World::new("escape");
+    let v = Vaults::beside(&w.pc("a"));
+    for (key, value) in [
+        ("lesson/../x.md", "A\nbody"),
+        (
+            "skill/s",
+            "[files]\n\"SKILL.md\" = \"t:a\"\n\"../x\" = \"t:a\"",
+        ),
+        (
+            "skill/s",
+            "[files]\n\"SKILL.md\" = \"t:a\"\n\"C:x\" = \"t:a\"",
+        ),
+        ("skill/..", "instructions = \"x\""),
+    ] {
+        let next = vars(&[(key, value)]);
+        assert!(v.write(&Vars::new(), &next).is_err(), "{key} {value}");
+    }
+    assert!(!w.root.join("a/synced-skills").exists());
+}
+
+fn write(path: PathBuf, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_changed_settings_block_reaches_the_project_holding_it() {
+    let w = World::new("settings");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    let block =
+        |model: &str| format!("[[settings]]\nname = \"m\"\njson = '{{\"model\":\"{model}\"}}'\n");
+    write(a.with_file_name("claude_settings.toml"), &block("one"));
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+    let project = w.root.join("project");
+    write(
+        project.join(".claude/settings.local.json"),
+        "{\"model\":\"one\"}",
+    );
+
+    write(a.with_file_name("claude_settings.toml"), &block("two"));
+    w.sync(&a, None).unwrap();
+    let done = w.sync(&b, None).unwrap();
+    let (_, old, new) = &done.changes[0];
+    let entry = |t: &Option<String>| toml::from_str::<SettingEntry>(t.as_deref().unwrap()).unwrap();
+    let vault =
+        toml::from_str(&fs::read_to_string(b.with_file_name("claude_settings.toml")).unwrap())
+            .unwrap();
+    let errors = update_holders(vault, &[(entry(old), entry(new))], &[&project]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let now = fs::read_to_string(project.join(".claude/settings.local.json")).unwrap();
+    assert!(now.contains("two") && !now.contains("one"), "{now}");
+}
+
+#[test]
+fn a_skill_edited_elsewhere_never_overwrites_the_original_folder() {
+    let w = World::new("original");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    let source = w.root.join("original");
+    write(source.join("SKILL.md"), "first\n");
+    write(
+        a.with_file_name("skills.toml"),
+        &format!(
+            "[[skills]]\nname = \"s\"\nsource_path = '{}'\n",
+            source.display()
+        ),
+    );
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+    write(
+        b.with_file_name("synced-skills").join("s/SKILL.md"),
+        "second\n",
+    );
+    w.sync(&b, None).unwrap();
+    w.sync(&a, None).unwrap();
+    assert_eq!(
+        fs::read_to_string(source.join("SKILL.md")).unwrap(),
+        "first\n"
+    );
+    let managed = a.with_file_name("synced-skills").join("s");
+    assert_eq!(
+        fs::read_to_string(managed.join("SKILL.md")).unwrap(),
+        "second\n"
+    );
+    let registry = fs::read_to_string(a.with_file_name("skills.toml")).unwrap();
+    assert!(registry.contains("synced-skills"), "{registry}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_other_pcs_cannot_take_stays_here() {
+    let w = World::new("odd-name");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    set(&a, &[("K", "v")]);
+    let source = w.root.join("original");
+    write(source.join("SKILL.md"), "s\n");
+    write(source.join("a:b"), "x");
+    write(
+        a.with_file_name("skills.toml"),
+        &format!(
+            "[[skills]]\nname = \"s\"\nsource_path = '{}'\n",
+            source.display()
+        ),
+    );
+    assert_eq!(w.sync(&a, None).unwrap().skipped, ["skill/s"]);
+    w.sync(&b, None).unwrap();
+    assert_eq!(get(&b), vars(&[("K", "v")]));
 }

@@ -94,7 +94,7 @@ pub fn load_tools() -> Result<ToolVault> {
 }
 
 pub fn save_tools_to(vault: &ToolVault, p: &Path) -> Result<()> {
-    save_toml_to(vault, p, false)
+    save_toml_to(vault, p, true)
 }
 
 pub fn save_tools(vault: &ToolVault) -> Result<()> {
@@ -258,8 +258,11 @@ fn write_json_mcp_servers(
         }
         return Ok(());
     }
+    let secret = servers
+        .as_object()
+        .is_some_and(|all| all.iter().any(|(_, s)| s.get("env").is_some()));
     root.set("mcpServers", servers);
-    atomic_write_bytes(path, root.to_pretty().as_bytes(), false)
+    write_mcp_config(path, root.to_pretty().as_bytes(), secret)
 }
 
 fn read_codex_toml(path: &Path) -> Result<Option<toml::map::Map<String, toml::Value>>> {
@@ -300,11 +303,36 @@ fn write_codex_mcp_servers(path: &Path, upsert: &[&ToolEntry], remove: &[String]
         }
         return Ok(());
     }
+    let secret = servers.values().any(|s| s.get("env").is_some());
     if !servers.is_empty() {
         root.insert("mcp_servers".to_string(), toml::Value::Table(servers));
     }
     let text = toml::to_string_pretty(&root)?;
-    atomic_write_bytes(path, text.as_bytes(), false)
+    write_mcp_config(path, text.as_bytes(), secret)
+}
+
+/// A config holding `env` values (tokens) is readable by this user only and
+/// kept out of commits; one already tracked by git stays tracked.
+pub(crate) fn write_mcp_config(path: &Path, bytes: &[u8], secret: bool) -> Result<()> {
+    atomic_write_bytes(path, bytes, secret)?;
+    if !secret {
+        return Ok(());
+    }
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    let nested = parent
+        .file_name()
+        .is_some_and(|n| n == ".agents" || n == ".codex");
+    let dir = if nested {
+        parent.parent()
+    } else {
+        Some(parent)
+    };
+    if let Some((dir, rel)) = dir.and_then(|d| Some((d, path.strip_prefix(d).ok()?))) {
+        let _ = ledger::exclude_entry_from_git(dir, &rel.to_string_lossy().replace('\\', "/"));
+    }
+    Ok(())
 }
 
 fn cleanup_empty_parent(file: &Path) {

@@ -577,7 +577,10 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             };
             let changes = secretsync::sync(&envvault::env_path()?, url, prefer, &mut ask)?;
             println!("Synced ({} local change(s))", changes.len());
-            for (key, old, new) in &changes {
+            for key in &changes.skipped {
+                println!("  ! {key} could not be read here and was not sent");
+            }
+            for (key, old, new) in &changes.changes {
                 let mark = match (old, new) {
                     (None, _) => "+",
                     (_, None) => "-",
@@ -588,7 +591,7 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             let dirs = c.projects.iter().map(|p| p.path.as_path());
             let errors = secretsync::propagate(&changes, dirs);
             if !errors.is_empty() {
-                bail!(".env update failed: {}", errors.join("; "));
+                bail!("Project update failed: {}", errors.join("; "));
             }
             Ok(())
         }

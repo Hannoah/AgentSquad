@@ -1,8 +1,11 @@
-//! `squad env sync`: share the env vault between PCs through a private git
-//! repository that only ever holds it encrypted.
+//! `squad secret sync`: share secrets, lessons, skills, Claude settings and
+//! references between PCs through a private git repository that only ever
+//! holds them encrypted.
 
+use crate::claude_settings::{self, SettingEntry};
 use crate::config::atomic_write_bytes;
 use crate::envvault::{load_env_from, propagate_env, read_dotenv, save_env_to, EnvEntry, EnvVault};
+use crate::syncassets::{self, is_secret, Vars, Vaults};
 use anyhow::{bail, Context, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
@@ -10,13 +13,16 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs,
     path::Path,
     process::{Command, Output},
 };
 
 const MAGIC: &[u8] = b"SQSEC1";
+/// Written once more than secrets travel, so an older squad stops instead of
+/// taking the extra entries for secrets.
+const MAGIC2: &[u8] = b"SQSEC2";
 const SALT: usize = 16;
 const NONCE: usize = 24;
 const FILE: &str = "secrets.bin";
@@ -84,8 +90,8 @@ pub fn connected(env_file: &Path) -> bool {
 /// old value follow; a value a project set for itself is left alone.
 pub fn propagate<'a>(changes: &Changes, dirs: impl IntoIterator<Item = &'a Path>) -> Vec<String> {
     let dirs: Vec<&Path> = dirs.into_iter().collect();
-    let mut errors = Vec::new();
-    for (key, old, new) in changes {
+    let mut errors = propagate_settings(changes, &dirs);
+    for (key, old, new) in changes.iter().filter(|c| is_secret(&c.0)) {
         let Some(old) = old else {
             continue;
         };
@@ -102,7 +108,43 @@ pub fn propagate<'a>(changes: &Changes, dirs: impl IntoIterator<Item = &'a Path>
     errors
 }
 
-type Vars = BTreeMap<String, String>;
+/// A changed Claude settings block replaces the old one in the projects that
+/// hold it, as editing it here does.
+fn propagate_settings(changes: &Changes, dirs: &[&Path]) -> Vec<String> {
+    let entry = |t: &Option<String>| toml::from_str::<SettingEntry>(t.as_deref()?).ok();
+    let edited: Vec<(SettingEntry, SettingEntry)> = changes
+        .iter()
+        .filter(|c| c.0.starts_with("setting/"))
+        .filter_map(|(_, old, new)| Some((entry(old)?, entry(new)?)))
+        .collect();
+    if edited.is_empty() {
+        return Vec::new();
+    }
+    match claude_settings::load_settings() {
+        Ok(vault) => update_holders(vault, &edited, dirs),
+        Err(e) => vec![format!("{e:#}")],
+    }
+}
+
+fn update_holders(
+    mut vault: claude_settings::SettingVault,
+    edited: &[(SettingEntry, SettingEntry)],
+    dirs: &[&Path],
+) -> Vec<String> {
+    for (old, _) in edited {
+        if let Some(e) = vault.settings.iter_mut().find(|e| e.name == old.name) {
+            *e = old.clone();
+        }
+    }
+    let mut errors = Vec::new();
+    for (old, new) in edited {
+        errors.extend(claude_settings::propagate_setting(dirs.iter().copied(), &vault, old, new).1);
+        if let Some(e) = vault.settings.iter_mut().find(|e| e.name == old.name) {
+            *e = new.clone();
+        }
+    }
+    errors
+}
 
 /// Which side wins a key changed differently here and on the remote.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,6 +155,21 @@ pub enum Prefer {
 
 /// What a sync changed locally: `(key, old value, new value)`.
 pub type Changes = Vec<(String, Option<String>, Option<String>)>;
+
+/// A finished sync.
+#[derive(Debug)]
+pub struct Synced {
+    pub changes: Changes,
+    /// Entries that could not be read here and so were not sent.
+    pub skipped: Vec<String>,
+}
+
+impl std::ops::Deref for Synced {
+    type Target = Changes;
+    fn deref(&self) -> &Changes {
+        &self.changes
+    }
+}
 
 /// Derived key plus the salt it belongs to, as cached per PC.
 struct Key {
@@ -148,7 +205,12 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
     };
     let text = toml::to_string(&vault)?;
     let nonce = random::<NONCE>()?;
-    let mut out = [MAGIC, &k.salt].concat();
+    let magic = if vars.keys().all(|key| is_secret(key)) {
+        MAGIC
+    } else {
+        MAGIC2
+    };
+    let mut out = [magic, &k.salt].concat();
     let sealed = XChaCha20Poly1305::new_from_slice(&k.key)?
         .encrypt(
             &XNonce::from(nonce),
@@ -165,7 +227,7 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
 
 fn salt_of(data: &[u8]) -> Result<[u8; SALT]> {
     let head = MAGIC.len() + SALT;
-    if data.len() < head + NONCE || !data.starts_with(MAGIC) {
+    if data.len() < head + NONCE || !(data.starts_with(MAGIC) || data.starts_with(MAGIC2)) {
         bail!("{FILE} is not a squad secret file (or needs a newer squad)");
     }
     Ok(data[MAGIC.len()..head].try_into()?)
@@ -366,7 +428,7 @@ pub fn sync(
     url: Option<&str>,
     prefer: Option<Prefer>,
     ask: &mut dyn FnMut(bool) -> Result<String>,
-) -> Result<Changes> {
+) -> Result<Synced> {
     let repo = env_file.with_file_name("secret-sync").join("repo");
     let previous = url.and_then(|_| origin(&repo));
     let result = sync_repo(env_file, url, prefer, ask);
@@ -394,7 +456,7 @@ fn sync_repo(
     url: Option<&str>,
     prefer: Option<Prefer>,
     ask: &mut dyn FnMut(bool) -> Result<String>,
-) -> Result<Changes> {
+) -> Result<Synced> {
     let dir = env_file.with_file_name("secret-sync");
     let repo = dir.join("repo");
     let key_file = dir.join("key");
@@ -408,13 +470,19 @@ fn sync_repo(
             key: key.try_into().ok()?,
         })
     });
-    let start = to_map(&load_env_from(env_file)?);
+    let vaults = Vaults::configured(env_file)?;
+    let read = || -> Result<(Vars, BTreeSet<String>)> {
+        let (mut vars, unreadable) = vaults.read()?;
+        vars.extend(to_map(&load_env_from(env_file)?));
+        Ok((vars, unreadable))
+    };
+    let (start, unreadable) = read()?;
     let synced = fs::read_to_string(&synced_file).ok();
 
     let mut attempt = 0;
     // A new password was typed in this run; a retry must not ask for it again.
     let mut created = false;
-    let (merged, head) = loop {
+    let (merged, head, kept) = loop {
         attempt += 1;
         let remote = fetch(&repo)?;
         if let Some(old) = synced.as_deref() {
@@ -452,16 +520,30 @@ fn sync_repo(
             }
         };
         let k = key.as_ref().context("No key")?;
-        // Without a local file nothing was deleted here, it just is not there.
-        let base = match synced.as_deref().filter(|_| env_file.exists()) {
+        let mut base = match synced.as_deref() {
             Some(commit) => open(k, &blob(&repo, commit)?).context(
                 "The password of the remote changed. Delete the sync folder to start over",
             )?,
             None => Vars::new(),
         };
-        let merged = merge(&base, &start, &theirs, prefer).map_err(Conflict)?;
+        syncassets::check_secrets(&theirs)?;
+        // Without a local file nothing was deleted here, it just is not there.
+        base.retain(|key, _| vaults.holds(env_file, key));
+        // A lesson gone from disk is restored, and an entry that cannot be
+        // read counts as unchanged: neither is a deletion.
+        let mut mine = start.clone();
+        let mut kept = Vars::new();
+        for (key, value) in &base {
+            if unreadable.contains(key) {
+                kept.insert(key.clone(), value.clone());
+            }
+            if unreadable.contains(key) || key.starts_with("lesson/") {
+                mine.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        let merged = merge(&base, &mine, &theirs, prefer).map_err(Conflict)?;
         if let Some(commit) = remote.as_ref().filter(|_| merged == theirs) {
-            break (merged, commit.clone());
+            break (merged, commit.clone(), kept);
         }
         match &remote {
             Some(commit) => git(&repo, &["reset", "-q", "--soft", commit])?,
@@ -471,22 +553,27 @@ fn sync_repo(
         git(&repo, &["add", FILE])?;
         git(&repo, &["commit", "-q", "-m", "sync"])?;
         match git(&repo, &["push", "-q", "origin", "HEAD:refs/heads/main"]) {
-            Ok(_) => break (merged, text(git(&repo, &["rev-parse", "HEAD"])?)),
+            Ok(_) => break (merged, text(git(&repo, &["rev-parse", "HEAD"])?), kept),
             // Another PC pushed in between: merge again on top of it.
             Err(_) if attempt < 3 => {}
             Err(e) => return Err(e),
         }
     };
 
-    // A `squad env set` that ran during the network calls wins over the merge.
-    let now = to_map(&load_env_from(env_file)?);
+    // A `squad secret set` that ran during the network calls wins over the merge.
+    let (mut now, _) = read()?;
+    let mut start = start;
+    start.extend(kept.clone());
+    now.extend(kept);
     let local = match merge(&start, &now, &merged, Some(Prefer::Mine)) {
         Ok(v) => v,
         Err(_) => bail!("The local vault changed during the sync. Run it again."),
     };
+    vaults.write(&now, &local)?;
     let next = EnvVault {
         vars: local
             .iter()
+            .filter(|(key, _)| is_secret(key))
             .map(|(key, value)| EnvEntry {
                 key: key.clone(),
                 value: value.clone(),
@@ -499,11 +586,15 @@ fn sync_repo(
     atomic_write_bytes(&synced_file, head.as_bytes(), true)?;
 
     let keys: BTreeSet<&String> = now.keys().chain(local.keys()).collect();
-    Ok(keys
+    let changes = keys
         .into_iter()
         .filter(|k| now.get(*k) != local.get(*k))
         .map(|k| (k.clone(), now.get(k).cloned(), local.get(k).cloned()))
-        .collect())
+        .collect();
+    Ok(Synced {
+        changes,
+        skipped: unreadable.into_iter().collect(),
+    })
 }
 
 /// Read a password from the terminal without showing it.
