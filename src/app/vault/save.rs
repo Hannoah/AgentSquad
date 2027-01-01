@@ -369,11 +369,23 @@ impl App {
             }
         };
         let mut next = self.plugins_vault.clone();
-        if let Some(old) = ed.editing_name.as_deref() {
+        let renamed_from = if let Some(old) = ed.editing_name.as_deref() {
+            if !old.eq_ignore_ascii_case(&id)
+                && next.plugins.iter().any(|p| p.id.eq_ignore_ascii_case(&id))
+            {
+                ed.err = format!("{id} already exists.");
+                ed.field = 0;
+                return;
+            }
             if !old.eq_ignore_ascii_case(&id) {
                 plugins::remove_plugin(&mut next, old);
+                Some(old.to_string())
+            } else {
+                None
             }
-        }
+        } else {
+            None
+        };
         plugins::upsert_plugin(
             &mut next,
             PluginEntry {
@@ -388,6 +400,9 @@ impl App {
         }
         self.plugins_vault = next;
         *entries = plugins::merged_view(&self.plugins_vault, &plugins::discover_installed());
+        if let Some(old) = renamed_from.as_deref() {
+            modal.picked.remove(old);
+        }
         let pos = entries.iter().position(|e| e.id == id);
         if modal.target != VaultTarget::VaultOnly {
             modal.picked.insert(id);

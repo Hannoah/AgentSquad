@@ -415,3 +415,34 @@ fn prompts_sync_and_only_a_real_delete_travels() {
     w.sync(&a, None).unwrap();
     assert!(crate::prompts::load(&dir(&a), "p1").is_none());
 }
+
+#[test]
+fn plugins_sync_across_pcs() {
+    let w = World::new("plugins");
+    let (a, b) = (w.pc("a"), w.pc("b"));
+    let file = |env: &Path| env.with_file_name("plugins.toml");
+    let mut vault = crate::plugins::PluginVault::default();
+    crate::plugins::upsert_plugin(
+        &mut vault,
+        crate::plugins::PluginEntry {
+            id: "demo@demo-mp".into(),
+            repo: "org/demo-mp".into(),
+            description: "v1".into(),
+        },
+    );
+    crate::plugins::save_plugins_to(&vault, &file(&a)).unwrap();
+    w.sync(&a, None).unwrap();
+    w.sync(&b, None).unwrap();
+    let got = crate::plugins::load_plugins_from(&file(&b)).unwrap();
+    assert_eq!(got.plugins.len(), 1);
+    assert_eq!(got.plugins[0].id, "demo@demo-mp");
+
+    crate::plugins::remove_plugin(&mut vault, "demo@demo-mp");
+    crate::plugins::save_plugins_to(&vault, &file(&b)).unwrap();
+    w.sync(&b, None).unwrap();
+    w.sync(&a, None).unwrap();
+    assert!(crate::plugins::load_plugins_from(&file(&a))
+        .unwrap()
+        .plugins
+        .is_empty());
+}

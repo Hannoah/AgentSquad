@@ -103,7 +103,9 @@ impl App {
             ])));
         } else if form.offer {
             lines.push(text("Use these secrets on your other PCs too?"));
-            lines.push(text("Lessons, prompts, skills, settings, references too."));
+            lines.push(text(
+                "Lessons, prompts, skills, plugins, settings, refs too.",
+            ));
             lines.push(Line::from(""));
             lines.push(Line::from(hint_spans(&[
                 ("y", "sync across PCs"),
@@ -599,8 +601,30 @@ impl App {
                 .collect(),
             VaultKindState::Model { .. }
             | VaultKindState::Server { .. }
-            | VaultKindState::Setting { .. }
-            | VaultKindState::Plugin { .. } => Vec::new(),
+            | VaultKindState::Setting { .. } => Vec::new(),
+            VaultKindState::Plugin {
+                entries,
+                project_plugins,
+                ..
+            } => project_plugins
+                .iter()
+                .filter(|(id, _)| !entries.iter().any(|e| e.id.eq_ignore_ascii_case(id)))
+                .map(|(id, on)| {
+                    let state = if *on {
+                        "(enabled locally)"
+                    } else {
+                        "(disabled locally)"
+                    };
+                    Line::from(Span::styled(
+                        format!(
+                            "{pad_prefix}{}  {}  local",
+                            pad_cols(id, name_w),
+                            pad_cols(state, detail_w),
+                        ),
+                        dim,
+                    ))
+                })
+                .collect(),
         }
     }
 

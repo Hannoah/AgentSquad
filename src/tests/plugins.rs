@@ -103,3 +103,37 @@ fn sync_enables_and_removes_plugins_preserving_other_settings() {
     assert!(raw2.contains("other@mp"), "{raw2}");
     let _ = fs::remove_dir_all(&proj);
 }
+
+#[test]
+fn merged_view_dedupes_case_and_keeps_custom_marketplace() {
+    let installed = BTreeMap::from([(
+        "Caveman@caveman".to_string(),
+        ("4.0.1".to_string(), "JuliusBrussee/caveman".to_string()),
+    )]);
+    let vault = PluginVault {
+        plugins: vec![PluginEntry {
+            id: "caveman@caveman".into(),
+            repo: "custom/caveman".into(),
+            description: "override".into(),
+        }],
+    };
+    let merged = merged_view(&vault, &installed);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].description, "override");
+
+    let proj = temp("custom-mp");
+    let cdir = proj.join(".claude");
+    fs::create_dir_all(&cdir).unwrap();
+    fs::write(
+        cdir.join("settings.local.json"),
+        r#"{"enabledPlugins":{"caveman@caveman":true},"extraKnownMarketplaces":{"caveman":{"source":{"source":"directory","path":"/tmp/caveman"}}}}"#,
+    )
+    .unwrap();
+    let before = BTreeSet::from(["caveman@caveman".to_string()]);
+    let (_, removed) =
+        sync_project_plugins(&proj, &vault.plugins, &BTreeSet::new(), &before).unwrap();
+    assert_eq!(removed, 1);
+    let raw = fs::read_to_string(cdir.join("settings.local.json")).unwrap();
+    assert!(raw.contains("/tmp/caveman"), "{raw}");
+    let _ = fs::remove_dir_all(&proj);
+}

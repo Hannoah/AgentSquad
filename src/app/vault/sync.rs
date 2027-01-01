@@ -194,6 +194,18 @@ impl App {
                         .map(|s| s.name.clone())
                         .collect(),
                 ),
+                VaultKindState::Plugin {
+                    entries,
+                    project_plugins,
+                    ..
+                } => {
+                    *entries =
+                        plugins::merged_view(&self.plugins_vault, &plugins::discover_installed());
+                    *project_plugins = dir
+                        .map(|d| plugins::read_project_plugins(&d))
+                        .unwrap_or_default();
+                    Some(entries.iter().map(|e| e.id.clone()).collect())
+                }
                 _ => None,
             };
             if let Some(names) = names {

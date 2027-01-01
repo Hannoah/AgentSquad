@@ -6,7 +6,7 @@ AgentSquad(`squad`)는 프로젝트마다 터미널 세션 하나를 한 화면�
 
 - 바이너리 `squad`의 진입점은 `src/main.rs`(CLI 명령 처리)이고, 나머지는 모듈로 나뉜다.
   - `app`: 이벤트 루프. `app.rs`(상태, 틱 처리, `run`), `app/draw/`(그리기), `app/keys.rs`(키 입력), `app/mouse.rs`(마우스, 붙여넣기, 크기 변경), `app/actions.rs`(확인창, 우클릭 메뉴, 명령 하달, 브리핑), `app/vault/`(공유 볼트 모달: Secrets, Skills, Tools, References, LLM endpoints, Servers, Claude settings).
-  - `envvault`, `secretsync`: 공유 비밀값(`env.toml`)과 프로젝트 `.env` 반영, 비공개 Git 저장소를 통한 PC 간 암호화 동기화(`squad secret sync`). 교훈·스킬·Claude 설정·참조 목록·프롬프트도 `syncassets`가 같은 암호화 파일에 `종류/이름` 항목으로 실어 보낸다.
+  - `envvault`, `secretsync`: 공유 비밀값(`env.toml`)과 프로젝트 `.env` 반영, 비공개 Git 저장소를 통한 PC 간 암호화 동기화(`squad secret sync`). 교훈·스킬·Claude 설정·참조 목록·프롬프트·플러그인도 `syncassets`가 같은 암호화 파일에 `종류/이름` 항목으로 실어 보낸다.
   - `config`: 설정 파일과 프로젝트 모델(종류, 지휘 관계, 고정).
   - `session`: PTY 세션과 `SessionStatus`.
   - `prompts`, `editor`: 저장한 프롬프트(`prompts/<id>.md`, `.history/`, `.trash/`)와 외부 편집기 실행. 화면은 `app/prompts.rs`(`P`). 사이드바 메뉴는 Assets(Skills, MCP Servers, Plugins, Claude settings), Knowledge(Prompts, Lessons, References, CLI Commands), Connections(Secrets, LLM endpoints, Servers), Management.

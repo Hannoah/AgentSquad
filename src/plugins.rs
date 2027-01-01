@@ -46,12 +46,20 @@ pub fn plugins_path() -> Result<PathBuf> {
     Ok(config_path()?.with_file_name("plugins.toml"))
 }
 
+pub fn load_plugins_from(p: &Path) -> Result<PluginVault> {
+    load_toml_or_default(p)
+}
+
 pub fn load_plugins() -> Result<PluginVault> {
-    load_toml_or_default(&plugins_path()?)
+    load_plugins_from(&plugins_path()?)
+}
+
+pub fn save_plugins_to(v: &PluginVault, p: &Path) -> Result<()> {
+    save_toml_to(v, p, true)
 }
 
 pub fn save_plugins(v: &PluginVault) -> Result<()> {
-    save_toml_to(v, &plugins_path()?, true)
+    save_plugins_to(v, &plugins_path()?)
 }
 
 fn valid_part(s: &str) -> bool {
@@ -168,10 +176,11 @@ pub fn merged_view(
     vault: &PluginVault,
     installed: &BTreeMap<String, (String, String)>,
 ) -> Vec<PluginEntry> {
+    // Key by lowercase so casing differences between ~/.claude/plugins and plugins.toml do not duplicate rows.
     let mut by_id: BTreeMap<String, PluginEntry> = BTreeMap::new();
     for (id, (version, repo)) in installed {
         by_id.insert(
-            id.clone(),
+            id.to_lowercase(),
             PluginEntry {
                 id: id.clone(),
                 repo: repo.clone(),
@@ -184,7 +193,7 @@ pub fn merged_view(
         );
     }
     for entry in &vault.plugins {
-        by_id.insert(entry.id.clone(), entry.clone());
+        by_id.insert(entry.id.to_lowercase(), entry.clone());
     }
     by_id.into_values().collect()
 }
@@ -282,12 +291,25 @@ pub fn sync_project_plugins(
             )]),
         ));
     }
-    // Drop marketplaces added for removed plugins when nothing enabled still uses them.
-    let removed_mps: BTreeSet<&str> = before
-        .difference(picked)
-        .filter_map(|id| id.split_once('@').map(|(_, mp)| mp))
+    // Drop marketplaces only when nothing enabled uses them and their GitHub repo matches a removed entry.
+    let removed_repos: BTreeMap<&str, &str> = entries
+        .iter()
+        .filter(|e| before.contains(&e.id) && !picked.contains(&e.id) && !e.repo.is_empty())
+        .filter_map(|e| Some((e.marketplace()?, e.repo.as_str())))
         .collect();
-    extra.retain(|(mp, _)| !removed_mps.contains(mp.as_str()) || active_mps.contains(mp.as_str()));
+    extra.retain(|(mp, info)| {
+        if active_mps.contains(mp.as_str()) {
+            return true;
+        }
+        let Some(&repo) = removed_repos.get(mp.as_str()) else {
+            return true;
+        };
+        let is_github_match = info.get("source").is_some_and(|s| {
+            s.get("source") == Some(&JsonValue::String("github".into()))
+                && s.get("repo") == Some(&JsonValue::String(repo.into()))
+        });
+        !is_github_match
+    });
     if !extra.is_empty() {
         extra.sort_by(|a, b| a.0.cmp(&b.0));
         root.set("extraKnownMarketplaces", JsonValue::Object(extra));

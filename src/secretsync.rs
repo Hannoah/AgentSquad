@@ -1,6 +1,6 @@
 //! `squad secret sync`: share secrets, lessons, skills, Claude settings,
-//! references and prompts between PCs through a private git repository that
-//! only ever holds them encrypted.
+//! references, prompts and plugins between PCs through a private git
+//! repository that only ever holds them encrypted.
 
 use crate::claude_settings::{self, SettingEntry};
 use crate::config::atomic_write_bytes;
@@ -25,6 +25,8 @@ const MAGIC: &[u8] = b"SQSEC1";
 const MAGIC2: &[u8] = b"SQSEC2";
 /// Prompts came later: a squad that knows `SQSEC2` only would refuse them.
 const MAGIC3: &[u8] = b"SQSEC3";
+/// Plugins came later: a squad that knows `SQSEC3` only would refuse them.
+const MAGIC4: &[u8] = b"SQSEC4";
 const SALT: usize = 16;
 const NONCE: usize = 24;
 const FILE: &str = "secrets.bin";
@@ -217,7 +219,9 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
     };
     let text = toml::to_string(&vault)?;
     let nonce = random::<NONCE>()?;
-    let magic = if vars.keys().any(|key| key.starts_with("prompt/")) {
+    let magic = if vars.keys().any(|key| key.starts_with("plugin/")) {
+        MAGIC4
+    } else if vars.keys().any(|key| key.starts_with("prompt/")) {
         MAGIC3
     } else if vars.keys().all(|key| is_secret(key)) {
         MAGIC
@@ -241,7 +245,11 @@ fn seal(k: &Key, vars: &Vars) -> Result<Vec<u8>> {
 
 fn salt_of(data: &[u8]) -> Result<[u8; SALT]> {
     let head = MAGIC.len() + SALT;
-    if data.len() < head + NONCE || ![MAGIC, MAGIC2, MAGIC3].iter().any(|m| data.starts_with(m)) {
+    if data.len() < head + NONCE
+        || ![MAGIC, MAGIC2, MAGIC3, MAGIC4]
+            .iter()
+            .any(|m| data.starts_with(m))
+    {
         bail!("{FILE} is not a squad secret file (or needs a newer squad)");
     }
     Ok(data[MAGIC.len()..head].try_into()?)

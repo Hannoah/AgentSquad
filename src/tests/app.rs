@@ -2958,6 +2958,21 @@ fn plugins_modal_registers_and_enables_in_local_settings() {
     assert!(raw.contains("\"demo@demo-mp\": true"), "{raw}");
     assert!(raw.contains("\"org/demo-mp\""), "{raw}");
 
+    // Renaming a plugin removes the old ID from modal.picked instead of leaving both checked.
+    app.on_key(key(KeyCode::Char('B')), 27, 80);
+    app.on_key(key(KeyCode::Char('e')), 27, 80);
+    app.on_key(key(KeyCode::BackTab), 27, 80);
+    for _ in 0.."demo@demo-mp".len() {
+        app.on_key(key(KeyCode::Backspace), 27, 80);
+    }
+    for ch in "demo2@demo-mp".chars() {
+        app.on_key(key(KeyCode::Char(ch)), 27, 80);
+    }
+    app.on_key(key(KeyCode::Enter), 27, 80);
+    let modal = app.vault_modal.as_ref().unwrap();
+    assert!(modal.picked.contains("demo2@demo-mp"));
+    assert!(!modal.picked.contains("demo@demo-mp"));
+
     std::env::remove_var("AGENTSQUAD_PLUGINS");
     let _ = fs::remove_dir_all(&dir);
 }

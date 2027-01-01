@@ -8,6 +8,7 @@
 
 | 버전 | 변경 | 태그 커밋 |
 |---|---|---|
+| v0.15.95 | Plugins(B) 버그 수정 및 동기화 연동: 대소문자 다른 중복 행 제거, 이름 변경 시 이전 ID 선택 해제 및 중복 차단, 사용자 커스텀 extraKnownMarketplaces 보존, 로컬 전용 enabledPlugins 행 표시. squad secret sync(SQSEC4)에 plugins.toml 동기화 추가(모든 PC 먼저 업데이트 필요). | 태그 `v0.15.95` 참고 |
 | v0.15.94 | Assets에 Plugins(B) 추가: ~/.claude/plugins/의 설치된 플러그인과 마켓플레이스를 자동 탐색하고 plugins.toml 항목을 함께 표시하며, 프로젝트별 .claude/settings.local.json의 enabledPlugins·extraKnownMarketplaces를 토글·관리(다른 설정 키 보존). | 태그 `v0.15.94` 참고 |
 | v0.15.93 | 사이드바 및 모달에서 기존 MCP & CLI를 Assets의 MCP Servers(T)와 Knowledge의 CLI Commands(I)로 분리(tools.toml·squad tools CLI·Add 폼 호환 유지, 한쪽 적용 시 다른 쪽 항목 보존). 볼트 모달 탭 표시 라벨과 클릭 판정 라벨이 달라 엉뚱한 탭이 눌리던 버그 수정. | 태그 `v0.15.93` 참고 |
 | v0.15.92 | LLM 엔드포인트 테스트(curl)에 리다이렉트 프로토콜 제한(--proto-redir =http,https) 추가, App::mgmt_sel 주석 현행화. E2E 테스트 3종(history_e2e, paste_e2e, prompt_editor_e2e) 통과 확인. | 태그 `v0.15.92` 참고 |

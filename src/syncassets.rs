@@ -1,11 +1,11 @@
 //! What `squad secret sync` carries besides the secrets: lessons, skills,
-//! Claude settings blocks, references and prompts, as `kind/name` entries of
-//! the same string map the secrets travel in (env keys cannot hold a `/`).
+//! Claude settings blocks, references, prompts and plugins, as `kind/name`
+//! entries of the same string map the secrets travel in (env keys cannot hold a `/`).
 
 use crate::{
     claude_settings::{self, SettingEntry, SettingVault},
     config::atomic_write_bytes,
-    envvault, knowledge, prompts, refs, skills,
+    envvault, knowledge, plugins, prompts, refs, skills,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ pub struct Vaults {
     pub settings: PathBuf,
     pub lessons: PathBuf,
     pub prompts: PathBuf,
+    pub plugins: PathBuf,
 }
 
 impl Vaults {
@@ -38,6 +39,7 @@ impl Vaults {
             settings: env_file.with_file_name("claude_settings.toml"),
             lessons: env_file.with_file_name("memory"),
             prompts: env_file.with_file_name("prompts"),
+            plugins: env_file.with_file_name("plugins.toml"),
         }
     }
 
@@ -53,6 +55,7 @@ impl Vaults {
             settings: claude_settings::settings_path()?,
             lessons: knowledge::dir()?,
             prompts: prompts::dir()?,
+            plugins: plugins::plugins_path()?,
         })
     }
 
@@ -65,6 +68,7 @@ impl Vaults {
             Some(("skill", _)) => self.skills.exists(),
             Some(("setting", _)) => self.settings.exists(),
             Some(("prompt", _)) => self.prompts.exists(),
+            Some(("plugin", _)) => self.plugins.exists(),
             Some(_) => self.lessons.exists(),
         }
     }
@@ -91,6 +95,9 @@ impl Vaults {
         }
         for p in prompts::load_all(&self.prompts)? {
             out.insert(format!("prompt/{}", p.id), prompts::render(&p));
+        }
+        for p in plugins::load_plugins_from(&self.plugins)?.plugins {
+            out.insert(format!("plugin/{}", p.id), toml::to_string(&p)?);
         }
         for s in skills::load_skills_from(&self.skills)?.skills {
             let key = format!("skill/{}", s.name);
@@ -184,6 +191,14 @@ impl Vaults {
                 upsert(&mut v.skills, |s| s.name == *name, new);
             }
             skills::save_skills_to(&v, &self.skills)?;
+        }
+        if touched("plugin") {
+            let mut v = plugins::load_plugins_from(&self.plugins)?;
+            for (_, id, value) in changed.iter().filter(|c| c.0 == "plugin") {
+                let new = value.map(|t| toml::from_str(t)).transpose()?;
+                upsert(&mut v.plugins, |p: &plugins::PluginEntry| p.id == *id, new);
+            }
+            plugins::save_plugins_to(&v, &self.plugins)?;
         }
         for (_, id, value) in changed.iter().filter(|c| c.0 == "prompt") {
             match value {
@@ -375,6 +390,7 @@ fn check(kind: &str, name: &str, value: Option<&str>) -> Result<()> {
         "skill" => skills::validate_skill_name(name).is_ok_and(|n| n == name),
         "lesson" => lesson_name(name),
         "prompt" => prompts::valid_id(name),
+        "plugin" => plugins::validate_plugin_id(name).is_ok_and(|n| n == name),
         _ => false,
     };
     if !ok {
@@ -407,6 +423,12 @@ fn check(kind: &str, name: &str, value: Option<&str>) -> Result<()> {
                     bail!("Unsafe file path {rel}");
                 }
                 decode(data)?;
+            }
+        }
+        "plugin" => {
+            let p: plugins::PluginEntry = toml::from_str(value)?;
+            if p.id != name || plugins::validate_repo(&p.repo).is_err() {
+                bail!("Not a valid plugin");
             }
         }
         _ => {}
