@@ -247,6 +247,10 @@ impl App {
             modal.picked.insert(valid_name);
         }
         modal.close_editor();
+        if renamed_from.is_none() {
+            self.offer_sync();
+        }
+        self.remind_unsent();
     }
 
     pub(super) fn save_tool_editor(&mut self, modal: &mut VaultModal) {
@@ -411,6 +415,10 @@ impl App {
             self.sync_filtered_sel(modal, pos);
         }
         modal.close_editor();
+        if renamed_from.is_none() {
+            self.offer_sync();
+        }
+        self.remind_unsent();
     }
 
     pub(super) fn save_ref_editor(&mut self, modal: &mut VaultModal) {
@@ -508,6 +516,10 @@ impl App {
             modal.picked.insert(valid_name);
         }
         modal.close_editor();
+        if renamed_from.is_none() {
+            self.offer_sync();
+        }
+        self.remind_unsent();
     }
 
     pub(crate) fn save_model_editor(&mut self, modal: &mut VaultModal) {
@@ -677,6 +689,10 @@ impl App {
         }
         self.settings_vault = next;
         modal.close_editor();
+        if old.is_none() {
+            self.offer_sync();
+        }
+        self.remind_unsent();
         if let Some(pos) = old {
             let dirs = self.cfg.projects.iter().map(|p| p.path.as_path());
             let (changed, errors) =

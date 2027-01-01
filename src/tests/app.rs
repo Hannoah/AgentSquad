@@ -1532,7 +1532,11 @@ fn skills_modal_asks_before_replacing_a_projects_own_skill() {
 
 #[test]
 fn skills_vault_modal_registers_syncs_and_attaches_in_add_edit() {
+    let _guard = env_lock();
     let dir = scratch_dir("skills-modal-e2e");
+    let env_file = dir.join("env.toml");
+    env::set_var("AGENTSQUAD_ENV", &env_file);
+    let _ = crate::secretsync::keep_local(&env_file);
     let proj_a = dir.join("agent-a");
     let proj_b = dir.join("agent-b");
     fs::create_dir_all(proj_a.join(".agents/skills/local-skill")).unwrap();
@@ -1632,6 +1636,7 @@ fn skills_vault_modal_registers_syncs_and_attaches_in_add_edit() {
 
     drop(app);
     env::remove_var("AGENTSQUAD_SKILLS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1777,7 +1782,11 @@ fn tools_vault_modal_registers_syncs_mcp_and_cli_and_attaches_in_add_edit() {
 
 #[test]
 fn refs_vault_modal_registers_appends_and_removes_marker_section_cleanly() {
+    let _guard = env_lock();
     let dir = scratch_dir("refs-modal-e2e");
+    let env_file = dir.join("env.toml");
+    env::set_var("AGENTSQUAD_ENV", &env_file);
+    let _ = crate::secretsync::keep_local(&env_file);
     let proj_a = dir.join("agent-a");
     let proj_b = dir.join("agent-b");
     let proj_c = dir.join("agent-c");
@@ -1922,6 +1931,7 @@ fn refs_vault_modal_registers_appends_and_removes_marker_section_cleanly() {
 
     drop(app);
     env::remove_var("AGENTSQUAD_REFS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -2685,7 +2695,9 @@ fn sync_dialog_offers_then_explains_and_masks_the_password() {
     app.sync_form = Some(crate::app::vault::SyncForm::new(true, false));
     assert!(screen(&mut app).contains("this PC only"));
     app.on_key(key(KeyCode::Char('y')), 30, 100);
-    assert!(screen(&mut app).contains("EMPTY PRIVATE repository"));
+    assert!(screen(&mut app).contains("empty private git URL"));
+    app.sync_form.as_mut().unwrap().field = 0;
+    app.sync_form.as_mut().unwrap().url.clear();
     app.sync_form.as_mut().unwrap().err = "Paste the repository URL.".into();
     app.on_paste("https://example.invalid/me/secrets.git\t\x1b".into());
     let form = app.sync_form.as_ref().unwrap();
@@ -2766,9 +2778,13 @@ fn sync_through_the_dialog(app: &mut App, dir: &std::path::Path, env_file: &std:
 
 #[test]
 fn prompts_popup_searches_fills_variables_and_restores_a_version() {
+    let _guard = env_lock();
     use crate::prompts;
     let dir = env::temp_dir().join(format!("squad-test-popup-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+    let env_file = dir.join("env.toml");
+    env::set_var("AGENTSQUAD_ENV", &env_file);
+    let _ = crate::secretsync::keep_local(&env_file);
     let mut p = prompts::parse("p1", "---\ntitle: Review\n---\nlook at {file}");
     prompts::save(&dir, &p).unwrap();
     p.body = "check {file}".into();
@@ -2816,6 +2832,7 @@ fn prompts_popup_searches_fills_variables_and_restores_a_version() {
     );
     app.on_key(key(KeyCode::Esc), 30, 100);
     assert!(app.prompts.is_none());
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -2921,6 +2938,9 @@ fn plugins_modal_registers_and_enables_in_local_settings() {
     let proj = dir.join("proj");
     fs::create_dir_all(&proj).unwrap();
     let plugins_file = dir.join("plugins.toml");
+    let env_file = dir.join("env.toml");
+    std::env::set_var("AGENTSQUAD_ENV", &env_file);
+    let _ = crate::secretsync::keep_local(&env_file);
     std::env::set_var("AGENTSQUAD_PLUGINS", &plugins_file);
 
     let cfg = Config {
@@ -2974,5 +2994,6 @@ fn plugins_modal_registers_and_enables_in_local_settings() {
     assert!(!modal.picked.contains("demo@demo-mp"));
 
     std::env::remove_var("AGENTSQUAD_PLUGINS");
+    std::env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }

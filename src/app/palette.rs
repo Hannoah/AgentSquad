@@ -119,6 +119,7 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("LLM endpoints", KeyCode::Char('O'), "O", "Vault"),
     item("Servers (ssh)", KeyCode::Char('V'), "V", "Vault"),
     item("Claude settings (JSON)", KeyCode::Char('C'), "C", "Vault"),
+    item("Sync across PCs", KeyCode::Null, "s", "Vault"),
     item("Install found update", KeyCode::Char('U'), "U", "System"),
     item(
         "Notifications (warnings/errors)",
@@ -213,8 +214,13 @@ impl App {
     pub(crate) fn run_palette_hit(&mut self, hit: Option<usize>, rows: u16, cols: u16) {
         self.palette = None;
         if let Some(i) = hit {
+            let entry = &PALETTE_ITEMS[i];
+            if entry.key == KeyCode::Null && entry.label == "Sync across PCs" {
+                self.start_sync_from_vault();
+                return;
+            }
             // Replayed as the manager key, so it behaves exactly the same.
-            let key = KeyEvent::new(PALETTE_ITEMS[i].key, KeyModifiers::NONE);
+            let key = KeyEvent::new(entry.key, KeyModifiers::NONE);
             self.key_manager_or_confirm(key, rows, cols);
         }
     }

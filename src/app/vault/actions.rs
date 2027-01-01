@@ -676,7 +676,7 @@ impl App {
                     });
                 }
             }
-            KeyCode::Char('s') if modal.is_env() => self.start_sync_from_vault(),
+            KeyCode::Char('s') if modal.is_synced_vault() => self.start_sync_from_vault(),
             KeyCode::Char('a' | 'n') => modal.open_blank_editor(),
             KeyCode::Char('e') if len > 0 => {
                 if let Some(ri) = real_sel {

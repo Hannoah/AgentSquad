@@ -298,6 +298,7 @@ impl App {
                         }
                     }
                 }
+                KeyCode::Char('s') => self.start_sync_from_vault(),
                 KeyCode::Char('y') | KeyCode::Enter => {
                     let then = if k.code == KeyCode::Enter {
                         PromptUse::Send
@@ -440,7 +441,9 @@ impl App {
             Ok(_) => {
                 v.query.clear();
                 v.reload(Some(&p.id));
-                self.set_message(format!("Saved {}", p.title), Notice::Info)
+                self.set_message(format!("Saved {}", p.title), Notice::Info);
+                self.offer_sync();
+                self.remind_unsent();
             }
             Err(e) => self.set_message(format!("{e:#}"), Notice::Error),
         }
@@ -464,7 +467,13 @@ impl App {
             self.set_message("Empty prompt; nothing saved".to_string(), Notice::Warn);
         } else {
             match prompts::dir().and_then(|d| prompts::save(&d, &p)) {
-                Ok(_) => self.set_message(format!("Saved {}", p.title), Notice::Info),
+                Ok(_) => {
+                    self.set_message(format!("Saved {}", p.title), Notice::Info);
+                    if request.text.is_empty() {
+                        self.offer_sync();
+                    }
+                    self.remind_unsent();
+                }
                 Err(e) => {
                     let kept = temp.display();
                     self.set_message(format!("{e:#}; your text is in {kept}"), Notice::Error);

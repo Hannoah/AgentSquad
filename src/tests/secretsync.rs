@@ -446,3 +446,14 @@ fn plugins_sync_across_pcs() {
         .plugins
         .is_empty());
 }
+
+#[test]
+fn validates_bare_repo_names_for_gh_auto_create() {
+    assert!(is_repo_name("agentsquad-sync"));
+    assert!(is_repo_name("my_vault.2027"));
+    assert!(!is_repo_name(""));
+    assert!(!is_repo_name("-flag"));
+    assert!(!is_repo_name("owner/repo"));
+    assert!(!is_repo_name("https://github.com/a/b.git"));
+    assert!(!is_repo_name("git@github.com:a/b.git"));
+}

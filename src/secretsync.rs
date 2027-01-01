@@ -31,6 +31,7 @@ const SALT: usize = 16;
 const NONCE: usize = 24;
 const FILE: &str = "secrets.bin";
 pub const MIN_PASSWORD: usize = 12;
+pub const DEFAULT_REPO: &str = "agentsquad-sync";
 /// What the TUI's `ask` answers when no password was typed yet.
 pub const NEED_PASSWORD: &str = "The vault password is needed";
 
@@ -80,6 +81,73 @@ pub fn git_installed() -> bool {
         .stdout(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+pub fn gh_installed() -> bool {
+    crate::updater::quiet("gh")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// True for a bare GitHub repo name like `agentsquad-sync` (never a URL or flag).
+pub fn is_repo_name(input: &str) -> bool {
+    let s = input.trim();
+    let Some(first) = s.bytes().next() else {
+        return false;
+    };
+    s.len() <= 100
+        && first.is_ascii_alphanumeric()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn resolve_repo_url(input: &str) -> Result<String> {
+    let s = input.trim();
+    if !is_repo_name(s) {
+        return Ok(s.to_string());
+    }
+    let to_git_url = |out: &[u8]| -> Option<String> {
+        let raw = String::from_utf8_lossy(out);
+        let url = raw.trim();
+        (!url.is_empty()).then(|| {
+            if url.ends_with(".git") {
+                url.to_string()
+            } else {
+                format!("{url}.git")
+            }
+        })
+    };
+    // Existing repo first (PC #2+ reuses the same name without looking up a URL).
+    if let Ok(view) = crate::updater::quiet("gh")
+        .args(["repo", "view", s, "--json", "url", "--jq", ".url"])
+        .output()
+    {
+        if view.status.success() {
+            if let Some(url) = to_git_url(&view.stdout) {
+                return Ok(url);
+            }
+        }
+    }
+    // Otherwise create a brand-new empty private repo via gh.
+    let create = crate::updater::quiet("gh")
+        .args(["repo", "create", s, "--private"])
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .context("GitHub CLI (`gh`) is not installed. Paste a full empty private repo URL.")?;
+    if !create.status.success() {
+        let err = String::from_utf8_lossy(&create.stderr);
+        bail!(
+            "Could not create private repo '{s}' with gh ({}). Run `gh auth login`, or paste a full git URL.",
+            err.trim()
+        );
+    }
+    let view = crate::updater::quiet("gh")
+        .args(["repo", "view", s, "--json", "url", "--jq", ".url"])
+        .output()
+        .context("Created the repo, but could not read its URL with gh")?;
+    to_git_url(&view.stdout).context("Created the repo, but gh returned no URL")
 }
 
 /// Whether this PC has synced the vault in `env_file` before.
@@ -452,6 +520,8 @@ pub fn sync(
     ask: &mut dyn FnMut(bool) -> Result<String>,
 ) -> Result<Synced> {
     let repo = env_file.with_file_name("secret-sync").join("repo");
+    let resolved = url.map(resolve_repo_url).transpose()?;
+    let url = resolved.as_deref();
     let previous = url.and_then(|_| origin(&repo));
     let result = sync_repo(env_file, url, prefer, ask);
     // A new URL that did not work must not replace the one that does. After a

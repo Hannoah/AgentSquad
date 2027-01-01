@@ -60,21 +60,21 @@ pub(super) fn sync_state() -> &'static str {
 }
 
 impl App {
-    /// After the very first secret is saved on a PC that does not sync.
-    pub(super) fn offer_sync(&mut self) {
-        if envvault::env_path().is_ok_and(|p| secretsync::should_offer(&p)) {
-            self.sync_form = Some(SyncForm::new(true, false));
-        }
-    }
-
     /// Saving never sends anything by itself.
-    pub(super) fn remind_unsent(&mut self) {
+    pub(crate) fn remind_unsent(&mut self) {
         if connected() && !matches!(self.message.1, Notice::Error) {
             self.set_message("Saved on this PC. Press s to send it.", Notice::Info);
         }
     }
 
-    pub(super) fn start_sync_from_vault(&mut self) {
+    /// After the very first item is saved on a PC that does not sync.
+    pub(crate) fn offer_sync(&mut self) {
+        if envvault::env_path().is_ok_and(|p| secretsync::should_offer(&p)) {
+            self.sync_form = Some(SyncForm::new(true, false));
+        }
+    }
+
+    pub(crate) fn start_sync_from_vault(&mut self) {
         if connected() {
             self.run_sync(None, String::new(), String::new(), None);
         } else {
@@ -87,6 +87,10 @@ impl App {
         let mut form = SyncForm::new(false, false);
         if !secretsync::git_installed() {
             form.err = "git is not installed. Get it from https://git-scm.com first.".into();
+        } else if secretsync::gh_installed() {
+            // Default repo name + cursor on Password: just type a password and press Enter.
+            form.url.set(secretsync::DEFAULT_REPO);
+            form.field = 1;
         }
         self.sync_form = Some(form);
     }

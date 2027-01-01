@@ -25,12 +25,13 @@ impl App {
             }
             (VaultKindState::Skill { .. }, VaultTarget::Project(pi)) => {
                 format!(
-                    " Shared Skills -> {} (.agents/skills + .claude/skills) ",
-                    project_name(pi)
+                    " Shared Skills -> {} (.agents/skills + .claude/skills) · {} ",
+                    project_name(pi),
+                    sync_state()
                 )
             }
             (VaultKindState::Skill { .. }, VaultTarget::VaultOnly) => {
-                " Shared Skills Vault ".to_string()
+                format!(" Shared Skills Vault · {} ", sync_state())
             }
             (VaultKindState::Tool { only, .. }, VaultTarget::AddForm) => match only {
                 Some(ToolKind::Mcp) => " MCP Servers -> new project ".to_string(),
@@ -59,12 +60,13 @@ impl App {
             }
             (VaultKindState::Ref { .. }, VaultTarget::Project(pi)) => {
                 format!(
-                    " Shared References -> {} (CLAUDE.md + AGENTS.md) ",
-                    project_name(pi)
+                    " Shared References -> {} (CLAUDE.md + AGENTS.md) · {} ",
+                    project_name(pi),
+                    sync_state()
                 )
             }
             (VaultKindState::Ref { .. }, VaultTarget::VaultOnly) => {
-                " Shared References Vault ".to_string()
+                format!(" Shared References Vault · {} ", sync_state())
             }
             (VaultKindState::Model { .. }, VaultTarget::Project(pi)) => {
                 format!(" LLM Endpoints -> {}/.env ", project_name(pi))
@@ -72,15 +74,21 @@ impl App {
             (VaultKindState::Model { .. }, _) => " LLM Endpoints ".to_string(),
             (VaultKindState::Server { .. }, _) => " Servers ".to_string(),
             (VaultKindState::Setting { .. }, VaultTarget::Project(pi)) => format!(
-                " Claude Settings -> {}/.claude/settings.local.json ",
-                project_name(pi)
+                " Claude Settings -> {}/.claude/settings.local.json · {} ",
+                project_name(pi),
+                sync_state()
             ),
-            (VaultKindState::Setting { .. }, _) => " Claude Settings ".to_string(),
+            (VaultKindState::Setting { .. }, _) => {
+                format!(" Claude Settings · {} ", sync_state())
+            }
             (VaultKindState::Plugin { .. }, VaultTarget::Project(pi)) => format!(
-                " Plugins -> {}/.claude/settings.local.json ",
-                project_name(pi)
+                " Plugins -> {}/.claude/settings.local.json · {} ",
+                project_name(pi),
+                sync_state()
             ),
-            (VaultKindState::Plugin { .. }, _) => " Plugins ".to_string(),
+            (VaultKindState::Plugin { .. }, _) => {
+                format!(" Plugins · {} ", sync_state())
+            }
         }
     }
 
@@ -114,13 +122,12 @@ impl App {
         } else {
             if !form.connected {
                 lines.push(text(
-                    "1. Create an EMPTY PRIVATE repository (e.g. github.com/new),",
+                    "Type a repo name (e.g. agentsquad-sync) — gh creates it privately",
                 ));
-                lines.push(text("   without a README."));
                 lines.push(text(
-                    "2. git on this PC must be signed in (e.g. gh auth login).",
+                    "if needed, or paste an empty private git URL (no README).",
                 ));
-                lines.push(text("3. Fill in below. Use the same password on every PC."));
+                lines.push(text("Use the same password on every PC (12+ chars)."));
                 lines.push(Line::from(""));
             }
             let avail = usize::from(w).saturating_sub(22);
@@ -250,6 +257,7 @@ impl App {
                 can_pick,
                 m.is_env() || m.is_model() || m.is_setting(),
                 m.is_model(),
+                m.is_synced_vault(),
                 parts[4].width,
             ),
         };
@@ -1642,6 +1650,7 @@ fn vault_footer_line<'a>(
     can_pick: bool,
     has_reveal: bool,
     has_test: bool,
+    has_sync: bool,
     width: u16,
 ) -> Line<'a> {
     let mut hints: Vec<(&str, &str)> = Vec::new();
@@ -1656,6 +1665,9 @@ fn vault_footer_line<'a>(
     hints.extend([("a", "add"), ("e", "edit"), ("d", "del"), ("/", "filter")]);
     if can_pick && !has_test {
         hints.push(("A", "all"));
+    }
+    if has_sync {
+        hints.push(("s", "sync"));
     }
     if has_reveal {
         hints.push(("v", "reveal"));

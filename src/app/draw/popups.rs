@@ -530,6 +530,7 @@ impl App {
                 ("e", "edit"),
                 ("n", "new"),
                 ("h", "history"),
+                ("s", "sync"),
                 ("/", "search"),
                 ("d", "delete"),
                 ("Esc", "close"),

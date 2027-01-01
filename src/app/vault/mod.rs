@@ -287,6 +287,17 @@ impl VaultModal {
         matches!(self.kind, VaultKindState::Plugin { .. })
     }
 
+    pub(crate) fn is_synced_vault(&self) -> bool {
+        matches!(
+            self.kind,
+            VaultKindState::Env { .. }
+                | VaultKindState::Skill { .. }
+                | VaultKindState::Plugin { .. }
+                | VaultKindState::Ref { .. }
+                | VaultKindState::Setting { .. }
+        )
+    }
+
     pub(crate) fn has_editor(&self) -> bool {
         match &self.kind {
             VaultKindState::Env { editor, .. } => editor.is_some(),

@@ -76,6 +76,7 @@ fn setting_blocks_merge_and_come_out_without_touching_the_rest() {
     assert!(sync(&["a"], &[]).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "{ broken");
     env::remove_var("AGENTSQUAD_CLAUDE_SETTINGS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -130,6 +131,7 @@ fn unticking_a_block_brings_back_what_the_project_had() {
     sync(&vault, &[], &["a"]);
     assert!(read(&dir).contains(r#""model": "mine""#), "{}", read(&dir));
     env::remove_var("AGENTSQUAD_CLAUDE_SETTINGS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -167,6 +169,9 @@ fn blank_name_splits_a_settings_file_and_drops_squads_own_entries() {
 fn settings_modal_saves_applies_and_follows_an_edit() {
     let _guard = env_lock();
     let dir = scratch_dir("claude-settings-ui");
+    let env_file = dir.join("env.toml");
+    env::set_var("AGENTSQUAD_ENV", &env_file);
+    let _ = crate::secretsync::keep_local(&env_file);
     env::set_var("AGENTSQUAD_CLAUDE_SETTINGS", dir.join("vault.toml"));
     let p: Project = toml::from_str(&format!(
         "name = 'app'
@@ -238,5 +243,6 @@ command = ['sh']",
     press(&mut app, KeyCode::Char('C'));
     assert!(app.vault_modal.as_ref().unwrap().is_ref());
     env::remove_var("AGENTSQUAD_CLAUDE_SETTINGS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }
