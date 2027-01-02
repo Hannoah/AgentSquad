@@ -472,3 +472,18 @@ fn pending_names_what_changed_here_without_values() {
         Some(vec!["EXTRA".to_string(), "TOKEN".to_string()])
     );
 }
+
+#[test]
+fn the_shown_repository_address_carries_no_credentials() {
+    let w = World::new("url");
+    let env = w.pc("a");
+    let repo = env.with_file_name("secret-sync").join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]).unwrap();
+    let url = "https://user:token@example.com/me/vault.git";
+    git(&repo, &["remote", "add", "origin", url]).unwrap();
+    assert_eq!(
+        remote_url(&env).as_deref(),
+        Some("https://example.com/me/vault.git")
+    );
+}

@@ -1070,13 +1070,13 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!(app.mgmt_sel, Some(2), "Skills");
     app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> MCP Servers
     assert_eq!(app.mgmt_sel, Some(3));
-    for row in [11, 8, 9, 5, 4, 10, 1, 6, 7, 0, 12, 13, 14] {
+    for row in [11, 8, 15, 9, 5, 4, 10, 1, 6, 7, 0, 12, 13, 14] {
         app.on_key(key(KeyCode::Down), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
-    for row in [14, 13, 12, 0, 7, 6, 1, 10, 4, 5, 9] {
+    for row in [14, 13, 12, 0, 7, 6, 1, 10, 4, 5, 9, 15] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -2942,6 +2942,7 @@ fn finish_edit_ignores_whitespace_only_prompt() {
     let req = crate::app::prompts::EditRequest {
         id: "blank".into(),
         text: String::new(),
+        agent: None,
     };
     app.finish_edit(&req, Some(("   \t  \n".into(), temp.clone())));
     assert!(app.message.0.contains("Empty prompt"), "{}", app.message.0);
@@ -3033,6 +3034,7 @@ fn a_new_prompt_is_not_hidden_by_the_search() {
     let req = crate::app::prompts::EditRequest {
         id: "fresh".into(),
         text: String::new(),
+        agent: None,
     };
     app.finish_edit(&req, Some(("hello".into(), dir.join("edit.tmp"))));
     let v = app.prompts.as_ref().unwrap();
@@ -3071,6 +3073,109 @@ fn management_info_popups_open_and_close_by_their_keys() {
         assert!(!shown.contains("s3cret"));
         app.on_key(key(KeyCode::Char(c)), 30, 100);
         assert!(app.info.is_none(), "{c}");
+    }
+    env::remove_var("AGENTSQUAD_ENV");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn subagents_are_listed_copied_edited_and_kept_when_deleted() {
+    use crate::app::prompts::EditRequest;
+    let dir = scratch_dir("subagents");
+    let (user, project) = (dir.join("user"), dir.join("proj"));
+    fs::create_dir_all(user.join("sub")).unwrap();
+    let body = "---\nname: reviewer\ndescription: reads\n---\nhi\n";
+    fs::write(user.join("sub").join("r.md"), body).unwrap();
+    let mut app = App::new(Config::default(), None);
+    app.agents = Some(crate::app::agents::AgentsView::open(
+        user.clone(),
+        Some(project.clone()),
+    ));
+    app.on_key(key(KeyCode::Char('c')), 30, 100);
+    assert_eq!(fs::read_to_string(project.join("r.md")).unwrap(), body);
+    // The project's own edit survives another copy.
+    fs::write(project.join("r.md"), "---\nname: reviewer\n---\nmine\n").unwrap();
+    app.agents.as_mut().unwrap().reload(None);
+    app.on_key(key(KeyCode::Char('c')), 30, 100);
+    assert!(
+        app.message.0.contains("nothing copied"),
+        "{}",
+        app.message.0
+    );
+
+    let temp = dir.join("edit.tmp");
+    let finish = |app: &mut App, request: &EditRequest, text: &str| {
+        fs::write(&temp, text).unwrap();
+        app.finish_edit(request, Some((text.into(), temp.clone())));
+    };
+    // A new one needs a safe name and a description.
+    app.on_key(key(KeyCode::Char('n')), 30, 100);
+    let new = app.edit_request.take().unwrap();
+    for bad in [
+        "---\nname: ../x\ndescription: d\n---\n",
+        "---\nname: ok\ndescription: \n---\n",
+        "---\nname: r\ndescription: d\n---\n",
+    ] {
+        fs::write(user.join("r.md"), "keep").unwrap();
+        finish(&mut app, &new, bad);
+        assert!(app.message.0.contains("your text is in"), "{bad}");
+        assert!(temp.exists());
+        assert_eq!(fs::read_to_string(user.join("r.md")).unwrap(), "keep");
+    }
+    finish(&mut app, &new, "---\nname: fresh\ndescription: d\n---\n");
+    assert!(user.join("fresh.md").is_file() && !temp.exists());
+
+    // A file changed during the edit is not overwritten.
+    let stale = EditRequest {
+        id: "subagent".into(),
+        text: "old".into(),
+        agent: Some(user.join("fresh.md")),
+    };
+    finish(&mut app, &stale, "new");
+    assert!(app.message.0.contains("changed while"), "{}", app.message.0);
+
+    let view = app.agents.as_mut().unwrap();
+    view.reload(Some(&user.join("fresh.md")));
+    app.on_key(key(KeyCode::Char('d')), 30, 100);
+    app.on_key(key(KeyCode::Char('y')), 30, 100);
+    assert!(!user.join("fresh.md").exists());
+    assert!(user.join("fresh.md.deleted").is_file());
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let cells = term.backend().buffer().content().iter();
+    let shown: String = cells.map(|c| c.symbol()).collect();
+    assert!(shown.contains("proj reviewer"), "{shown}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_paste_goes_into_the_sync_form_and_nowhere_else() {
+    let _guard = env_lock();
+    let dir = scratch_dir("sync-paste");
+    let prompt_dir = dir.join("prompts");
+    env::set_var("AGENTSQUAD_ENV", dir.join("env.toml"));
+    let mut app = App::new(Config::default(), None);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    for from_prompts in [true, false] {
+        if from_prompts {
+            app.prompts = Some(crate::app::prompts::PromptView::open(prompt_dir.clone()).unwrap());
+        } else {
+            app.on_key(key(KeyCode::Char('Y')), 30, 100);
+        }
+        app.on_key(key(KeyCode::Char('s')), 30, 100);
+        let field = app.sync_form.as_ref().expect("the connect form").field;
+        app.on_paste("pasted-secret".into());
+        let form = app.sync_form.as_ref().unwrap();
+        let typed = [&form.url, &form.password, &form.repeat][field].as_str();
+        assert!(typed.ends_with("pasted-secret"), "{from_prompts}: {typed}");
+        term.draw(|f| app.draw(f)).unwrap();
+        let cells = term.backend().buffer().content().iter();
+        let shown: String = cells.map(|c| c.symbol()).collect();
+        assert!(shown.contains("Password"), "{shown}");
+        assert!(crate::prompts::load_all(&prompt_dir).unwrap().is_empty());
+        app.sync_form = None;
+        app.prompts = None;
+        app.info = None;
     }
     env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);

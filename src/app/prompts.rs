@@ -9,6 +9,8 @@ pub(crate) struct EditRequest {
     pub(crate) id: String,
     /// The text the editor starts with.
     pub(crate) text: String,
+    /// Set for a subagent: its file, or the folder a new one goes into.
+    pub(crate) agent: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -297,6 +299,7 @@ impl App {
                     self.edit_request = Some(EditRequest {
                         id: p.id,
                         text: String::new(),
+                        agent: None,
                     });
                 }
                 KeyCode::Char('e') => {
@@ -304,6 +307,7 @@ impl App {
                         self.edit_request = Some(EditRequest {
                             id: p.id.clone(),
                             text: prompts::render(p),
+                            agent: None,
                         });
                     }
                 }
@@ -508,6 +512,10 @@ impl App {
         let Some((text, temp)) = done else {
             return;
         };
+        if let Some(target) = &request.agent {
+            self.finish_agent_edit(request, target, text, &temp);
+            return;
+        }
         let p = prompts::parse(&request.id, &text);
         if text == request.text {
             self.set_message("Nothing changed".to_string(), Notice::Info);

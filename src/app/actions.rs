@@ -885,7 +885,8 @@ impl App {
     /// Open Management row `m`: `0` Memory monitor, `1` Secrets, `2` Skills,
     /// `3` MCP Servers, `4` References, `5` Lessons, `6` LLM endpoints, `7` Servers,
     /// `8` Claude settings, `9` Prompts, `10` CLI Commands, `11` Plugins,
-    /// `12` Sync, `13` Usage, `14` Doctor.
+    /// `12` Sync, `13` Usage, `14` Doctor,
+    /// `15` Subagents.
     pub(super) fn open_mgmt(&mut self, m: usize) {
         self.mode = Mode::Manager;
         let target = self.selected_vault_target();
@@ -905,6 +906,7 @@ impl App {
             12 => self.open_info(super::info::InfoKind::Sync),
             13 => self.open_info(super::info::InfoKind::Usage),
             14 => self.open_info(super::info::InfoKind::Doctor),
+            15 => self.open_agents(),
             _ => {}
         }
     }

@@ -75,6 +75,7 @@ impl App {
         }
         self.draw_history(f);
         self.draw_prompts(f);
+        self.draw_agents(f);
         self.draw_git_view(f);
         self.draw_procs(f);
         self.draw_info(f);
@@ -151,7 +152,7 @@ pub(super) struct MgmtItem {
 }
 
 /// In sidebar order, which is also the arrow-key order.
-pub(super) const MGMT_ITEMS: [MgmtItem; 15] = [
+pub(super) const MGMT_ITEMS: [MgmtItem; 16] = [
     MgmtItem {
         section: "Assets",
         idx: 2,
@@ -179,6 +180,13 @@ pub(super) const MGMT_ITEMS: [MgmtItem; 15] = [
         label: "Claude settings",
         key: "C",
         row_id: SETTINGS_ROW,
+    },
+    MgmtItem {
+        section: "Assets",
+        idx: 15,
+        label: "Subagents",
+        key: "H",
+        row_id: AGENTS_ROW,
     },
     MgmtItem {
         section: "Knowledge",

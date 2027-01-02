@@ -131,7 +131,7 @@ pub fn help_lines() -> Vec<&'static str> {
         "u, o, b    commander / order all / brief (.squad/)",
         "W, J       new worktree agent / merge worktree back",
         "Assets, Knowledge, Connections",
-        "K/T/B/C    skills / MCP / plugins / Claude settings",
+        "K/T/B/C/H  skills / MCP / plugins / settings / subagents",
         "P/L/R/I    prompts / lessons / references / CLI commands",
         "E, O, V    secrets / LLM endpoints / servers",
         "M/Y/Q/D    memory monitor / sync / usage / doctor",
@@ -1037,7 +1037,7 @@ Usage:
 
 Manager keys:
   j/k, arrows  select · Enter  open · 1-9  jump · Home/End  first/last
-  /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
+  /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · H  subagents · e  edit · f  pin · [/]  collapse · z  zoom
   m  message · w  quick reply (?) · u  commander · W  worktree · J  merge back · b  brief (ledger) · o  order (all under a commander)
   h  history · g  git diff · M  memory monitor · Y  sync · Q  usage · D  doctor · s  stop · r  restart · d/Del  remove · S  start all · U  update
   t  attention sort · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help

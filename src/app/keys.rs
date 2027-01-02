@@ -88,6 +88,8 @@ impl App {
             self.key_git_view(k);
         } else if self.procs.is_some() {
             self.key_procs(k);
+        } else if self.agents.is_some() {
+            self.key_agents(k);
         } else if self.info.is_some() {
             self.key_info(k);
         } else if self.confirm_update {
@@ -853,6 +855,7 @@ impl App {
             KeyCode::Char('R') => self.open_ref_modal(self.selected_vault_target()),
             KeyCode::Char('L') => self.open_lessons(),
             KeyCode::Char('P') => self.open_prompts(),
+            KeyCode::Char('H') => self.open_agents(),
             KeyCode::Char('O') => self.open_model_modal(self.selected_vault_target()),
             KeyCode::Char('V') => self.open_server_modal(),
             KeyCode::Char('C') => self.open_setting_modal(self.selected_vault_target()),

@@ -45,6 +45,7 @@ use crate::ui::*;
 use crate::updater::*;
 
 pub(crate) mod actions;
+pub(crate) mod agents;
 pub(crate) mod draw;
 pub(crate) mod info;
 pub(crate) mod keys;
@@ -992,6 +993,7 @@ pub(crate) struct App {
     /// `8` = Claude settings, `9` = Prompts, `10` = CLI Commands, `11` = Plugins.
     pub(crate) mgmt_sel: Option<usize>,
     pub(crate) info: Option<info::InfoView>,
+    pub(crate) agents: Option<agents::AgentsView>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,
     pub(crate) jump_at: Option<Instant>,
@@ -1173,6 +1175,7 @@ impl App {
             show_notifications: false,
             mgmt_sel: None,
             info: None,
+            agents: None,
             jump_buf: String::new(),
             jump_at: None,
             notifications: std::collections::VecDeque::new(),
@@ -1202,6 +1205,7 @@ impl App {
             || self.quick_reply.is_some()
             || self.procs.is_some()
             || self.info.is_some()
+            || self.agents.is_some()
             || self.context_menu.is_some()
             || self.confirm_quit
             || self.confirm_start_all

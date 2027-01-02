@@ -17,6 +17,12 @@ impl App {
         if self.vault_modal.is_some() {
             return (" VAULT ", Style::default().fg(Color::Black).bg(Color::Cyan));
         }
+        if self.agents.is_some() {
+            return (
+                " AGENTS ",
+                Style::default().fg(Color::Black).bg(Color::Cyan),
+            );
+        }
         if self.info.is_some() {
             return (" INFO ", Style::default().fg(Color::Black).bg(Color::Cyan));
         }

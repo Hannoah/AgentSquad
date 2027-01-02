@@ -128,11 +128,14 @@ fn doctor_lines(programs: BTreeSet<String>, env_file: &Path) -> InfoLines {
         "git".into(),
         "install from git-scm.com",
     ));
-    out.push(check(
-        found("gh"),
-        "gh".into(),
-        "only needed to create a sync repository by name",
-    ));
+    out.push(if found("gh") {
+        line(Tone::Good, "ok    gh")
+    } else {
+        line(
+            Tone::Plain,
+            "none  gh: only needed to create a sync repository by name",
+        )
+    });
     for p in programs {
         out.push(check(found(&p), p.clone(), "not found on PATH"));
     }
