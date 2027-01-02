@@ -134,7 +134,7 @@ pub fn help_lines() -> Vec<&'static str> {
         "K/T/B/C    skills / MCP / plugins / Claude settings",
         "P/L/R/I    prompts / lessons / references / CLI commands",
         "E, O, V    secrets / LLM endpoints / servers",
-        "M          memory monitor",
+        "M/Y/Q/D    memory monitor / sync / usage / doctor",
         "Search & Views",
         "/, F/Ctrl+F  filter (text, is:waiting…) / find in session",
         "F3/⇧F3, G  step find matches / find in all sessions",
@@ -1039,7 +1039,7 @@ Manager keys:
   j/k, arrows  select · Enter  open · 1-9  jump · Home/End  first/last
   /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
   m  message · w  quick reply (?) · u  commander · W  worktree · J  merge back · b  brief (ledger) · o  order (all under a commander)
-  h  history · g  git diff · M  memory monitor · s  stop · r  restart · d/Del  remove · S  start all · U  update
+  h  history · g  git diff · M  memory monitor · Y  sync · Q  usage · D  doctor · s  stop · r  restart · d/Del  remove · S  start all · U  update
   t  attention sort · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help
 
 Terminal keys:

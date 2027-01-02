@@ -77,6 +77,7 @@ impl App {
         self.draw_prompts(f);
         self.draw_git_view(f);
         self.draw_procs(f);
+        self.draw_info(f);
         self.draw_gsearch(f);
         self.draw_quick_reply(f);
         self.draw_confirms(f);
@@ -150,7 +151,7 @@ pub(super) struct MgmtItem {
 }
 
 /// In sidebar order, which is also the arrow-key order.
-pub(super) const MGMT_ITEMS: [MgmtItem; 12] = [
+pub(super) const MGMT_ITEMS: [MgmtItem; 15] = [
     MgmtItem {
         section: "Assets",
         idx: 2,
@@ -234,6 +235,27 @@ pub(super) const MGMT_ITEMS: [MgmtItem; 12] = [
         label: "Memory monitor",
         key: "M",
         row_id: MEMORY_ROW,
+    },
+    MgmtItem {
+        section: "Management",
+        idx: 12,
+        label: "Sync",
+        key: "Y",
+        row_id: SYNC_ROW,
+    },
+    MgmtItem {
+        section: "Management",
+        idx: 13,
+        label: "Usage",
+        key: "Q",
+        row_id: USAGE_ROW,
+    },
+    MgmtItem {
+        section: "Management",
+        idx: 14,
+        label: "Doctor",
+        key: "D",
+        row_id: DOCTOR_ROW,
     },
 ];
 

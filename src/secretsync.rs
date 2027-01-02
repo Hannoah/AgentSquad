@@ -218,6 +218,84 @@ fn update_holders(
     errors
 }
 
+/// The sync repository's address, without any user name or token in it.
+pub fn remote_url(env_file: &Path) -> Option<String> {
+    let url = origin(&env_file.with_file_name("secret-sync").join("repo"))?;
+    Some(match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = host.rsplit('@').next().unwrap_or(host);
+            format!("{scheme}://{host}/{path}")
+        }
+        None => url,
+    })
+}
+
+/// Names of what changed here since the last sync, read without the network
+/// or the password. None when this PC has never synced or holds no key.
+pub fn pending(env_file: &Path) -> Result<Option<Vec<String>>> {
+    let dir = env_file.with_file_name("secret-sync");
+    let (Ok(commit), Some(key)) = (
+        fs::read_to_string(dir.join("synced")),
+        cached_key(&dir.join("key")),
+    ) else {
+        return Ok(None);
+    };
+    let vaults = Vaults::configured(env_file)?;
+    let (start, unreadable) = read_local(&vaults, env_file)?;
+    let mut base = open(&key, &blob(&dir.join("repo"), &commit)?)?;
+    let (mine, _) = as_mine(&vaults, env_file, &mut base, &start, &unreadable);
+    let keys: BTreeSet<&String> = base.keys().chain(mine.keys()).collect();
+    Ok(Some(
+        keys.into_iter()
+            .filter(|k| base.get(*k) != mine.get(*k))
+            .map(|k| label(k, mine.get(k).or_else(|| base.get(k)).map(String::as_str)))
+            .collect(),
+    ))
+}
+
+fn cached_key(file: &Path) -> Option<Key> {
+    let bytes = fs::read(file).ok()?;
+    let (salt, key) = bytes.split_at_checked(SALT)?;
+    Some(Key {
+        salt: salt.try_into().ok()?,
+        key: key.try_into().ok()?,
+    })
+}
+
+/// Everything this PC would sync, and the entries it could not read.
+fn read_local(vaults: &Vaults, env_file: &Path) -> Result<(Vars, BTreeSet<String>)> {
+    let (mut vars, unreadable) = vaults.read()?;
+    vars.extend(to_map(&load_env_from(env_file)?));
+    Ok((vars, unreadable))
+}
+
+/// This PC's side of the merge against `base`, plus what is kept unchanged
+/// because it could not be read.
+fn as_mine(
+    vaults: &Vaults,
+    env_file: &Path,
+    base: &mut Vars,
+    start: &Vars,
+    unreadable: &BTreeSet<String>,
+) -> (Vars, Vars) {
+    // Without a local file nothing was deleted here, it just is not there.
+    base.retain(|key, _| vaults.holds(env_file, key));
+    // A lesson gone from disk is restored, and an entry that cannot be
+    // read counts as unchanged: neither is a deletion.
+    let mut mine = start.clone();
+    let mut kept = Vars::new();
+    for (key, value) in base.iter() {
+        if unreadable.contains(key) {
+            kept.insert(key.clone(), value.clone());
+        }
+        if unreadable.contains(key) || vaults.restores(key) {
+            mine.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    (mine, kept)
+}
+
 /// A prompt's key says nothing to a person: its title does.
 pub fn label(key: &str, value: Option<&str>) -> String {
     match (key.strip_prefix("prompt/"), value) {
@@ -556,20 +634,9 @@ fn sync_repo(
     let synced_file = dir.join("synced");
     prepare_repo(&repo, url)?;
 
-    let mut key: Option<Key> = fs::read(&key_file).ok().and_then(|b| {
-        let (salt, key) = b.split_at_checked(SALT)?;
-        Some(Key {
-            salt: salt.try_into().ok()?,
-            key: key.try_into().ok()?,
-        })
-    });
+    let mut key = cached_key(&key_file);
     let vaults = Vaults::configured(env_file)?;
-    let read = || -> Result<(Vars, BTreeSet<String>)> {
-        let (mut vars, unreadable) = vaults.read()?;
-        vars.extend(to_map(&load_env_from(env_file)?));
-        Ok((vars, unreadable))
-    };
-    let (start, unreadable) = read()?;
+    let (start, unreadable) = read_local(&vaults, env_file)?;
     let synced = fs::read_to_string(&synced_file).ok();
 
     let mut attempt = 0;
@@ -620,20 +687,7 @@ fn sync_repo(
             None => Vars::new(),
         };
         syncassets::check_secrets(&theirs)?;
-        // Without a local file nothing was deleted here, it just is not there.
-        base.retain(|key, _| vaults.holds(env_file, key));
-        // A lesson gone from disk is restored, and an entry that cannot be
-        // read counts as unchanged: neither is a deletion.
-        let mut mine = start.clone();
-        let mut kept = Vars::new();
-        for (key, value) in &base {
-            if unreadable.contains(key) {
-                kept.insert(key.clone(), value.clone());
-            }
-            if unreadable.contains(key) || vaults.restores(key) {
-                mine.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        }
+        let (mine, kept) = as_mine(&vaults, env_file, &mut base, &start, &unreadable);
         let merged = merge(&base, &mine, &theirs, prefer).map_err(|keys| {
             let named = keys
                 .iter()
@@ -659,7 +713,7 @@ fn sync_repo(
     };
 
     // A `squad secret set` that ran during the network calls wins over the merge.
-    let (mut now, _) = read()?;
+    let (mut now, _) = read_local(&vaults, env_file)?;
     let mut start = start;
     start.extend(kept.clone());
     now.extend(kept);

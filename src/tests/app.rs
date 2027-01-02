@@ -1070,13 +1070,13 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!(app.mgmt_sel, Some(2), "Skills");
     app.on_key(key(KeyCode::Char('ㅓ')), 24, 54); // Hangul j -> MCP Servers
     assert_eq!(app.mgmt_sel, Some(3));
-    for row in [11, 8, 9, 5, 4, 10, 1, 6, 7, 0] {
+    for row in [11, 8, 9, 5, 4, 10, 1, 6, 7, 0, 12, 13, 14] {
         app.on_key(key(KeyCode::Down), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
     app.on_key(key(KeyCode::Down), 24, 54);
     assert_eq!((app.selected, app.mgmt_sel), (0, None));
-    for row in [0, 7, 6, 1, 10, 4, 5, 9] {
+    for row in [14, 13, 12, 0, 7, 6, 1, 10, 4, 5, 9] {
         app.on_key(key(KeyCode::Up), 24, 54);
         assert_eq!(app.mgmt_sel, Some(row));
     }
@@ -1089,6 +1089,10 @@ fn arrows_reach_management_and_right_click_takes_focus_and_opens_env() {
     assert_eq!((app.selected, app.mgmt_sel), (1, None));
     app.on_key(key(KeyCode::Up), 24, 54);
     app.on_key(key(KeyCode::Up), 24, 54);
+    assert_eq!(app.mgmt_sel, Some(14), "Doctor ends the menu");
+    for _ in 0..3 {
+        app.on_key(key(KeyCode::Up), 24, 54);
+    }
     assert_eq!(app.mgmt_sel, Some(0));
     // Project actions have no target on a Management row.
     app.on_key(key(KeyCode::Char('d')), 24, 54);
@@ -3034,6 +3038,40 @@ fn a_new_prompt_is_not_hidden_by_the_search() {
     let v = app.prompts.as_ref().unwrap();
     assert_eq!(v.current().map(|p| p.id.as_str()), Some("fresh"));
     env::remove_var("AGENTSQUAD_PROMPTS");
+    env::remove_var("AGENTSQUAD_ENV");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn management_info_popups_open_and_close_by_their_keys() {
+    let _guard = env_lock();
+    let dir = env::temp_dir().join(format!("squad-test-info-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    env::set_var("AGENTSQUAD_ENV", dir.join("env.toml"));
+    fs::write(dir.join("broken.toml"), "token = \"s3cret").unwrap();
+    let mut app = App::new(Config::default(), None);
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    for (c, want) in [
+        ('Y', "keeps everything local"),
+        ('Q', "Plan limits"),
+        ('D', "broken.toml: not valid TOML"),
+    ] {
+        app.on_key(key(KeyCode::Char(c)), 30, 100);
+        let end = Instant::now() + Duration::from_secs(20);
+        while app.info.as_ref().is_some_and(|v| v.rx.is_some()) {
+            assert!(Instant::now() < end, "{c} timed out");
+            app.poll_info();
+            thread::sleep(Duration::from_millis(10));
+        }
+        term.draw(|f| app.draw(f)).unwrap();
+        let cells = term.backend().buffer().content().iter();
+        let shown: String = cells.map(|c| c.symbol()).collect();
+        assert!(shown.contains(want), "{c}: {shown}");
+        assert!(!shown.contains("s3cret"));
+        app.on_key(key(KeyCode::Char(c)), 30, 100);
+        assert!(app.info.is_none(), "{c}");
+    }
     env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }

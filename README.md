@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.99 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.100 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.99
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.100
 ```
 
 To install elsewhere:
@@ -186,6 +186,9 @@ case-insensitively by `remove` and `start`.
 | `g` | Git status & diff: inspect the selected project's branch, modified/untracked files, and colorized diffs (`Tab` switches git projects, `r` refreshes) |
 | `h` | History: read the selected project's work history, squad's own task entries and any SITREPs, listed in local time (`↑`/`↓` pick, `/` filters the entry list, `PgUp`/`PgDn` scroll, `Esc` closes) |
 | `M` | Memory monitor: the 50 processes holding the most RAM on the machine, with the picked one's PID, parent, CPU time, full command line and the squad session it runs in (`↑`/`↓` pick, `r` refresh, `x` kill after a `y` confirm, `Esc` closes). Killing takes the process's children too; squad refuses system processes and the shell or terminal it runs in |
+| `Y` | Sync: whether this PC syncs, the repository, the last sync, and what changed here but is not sent yet (names only; changes on other PCs show after a sync). `s` syncs |
+| `Q` | Usage: plan limits per agent and each running session's context left and cost, from what squad has already read |
+| `D` | Doctor: checks `git`, `gh`, the programs your local agent projects start, the git commit email and that each settings file parses. It changes nothing |
 | `e` | Edit the selected project's path, command and autostart (kind stays; a new path renames an agent after its folder; `u` sets whom it reports to). A shared variable or tool the project holds with a value of its own keeps it; `E` and `T` replace it. To put a quote inside a quoted command argument, double it (`sh -c "echo ""hi"""`). A running session keeps the old folder and command until you restart it |
 | `f` | Pin / unpin the selected project: pinned ones list first in their group (Agents or Services) and show a `*` after the name |
 | `[` / `]`, `<` / `>`, click `[<]` / `[>]` | Collapse / expand the manager sidebar into a compact status rail (number + live status icon; hover or selection shows full name & prompt detail; clicking rows still switches or opens quick actions) |

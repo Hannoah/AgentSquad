@@ -88,6 +88,8 @@ impl App {
             self.key_git_view(k);
         } else if self.procs.is_some() {
             self.key_procs(k);
+        } else if self.info.is_some() {
+            self.key_info(k);
         } else if self.confirm_update {
             self.key_confirm_update(k);
         } else if self.confirm_apply {
@@ -835,6 +837,9 @@ impl App {
             KeyCode::Char('g') if !self.order.is_empty() => self.open_git_view(),
             KeyCode::Char('w') => self.open_quick_reply(),
             KeyCode::Char('M') => self.open_procs(),
+            KeyCode::Char('Y') => self.open_info(super::info::InfoKind::Sync),
+            KeyCode::Char('Q') => self.open_info(super::info::InfoKind::Usage),
+            KeyCode::Char('D') => self.open_info(super::info::InfoKind::Doctor),
             KeyCode::Char('N') => self.show_notifications = true,
             KeyCode::Char('E') => self.open_env_modal(self.selected_vault_target()),
             KeyCode::Char('K') => self.open_skill_modal(self.selected_vault_target()),

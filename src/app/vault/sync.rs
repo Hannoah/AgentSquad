@@ -2,6 +2,7 @@
 //! and the background run.
 
 use super::*;
+use crate::app::info::InfoKind;
 use crate::secretsync::{self, Conflict, Prefer, Synced};
 use std::sync::mpsc;
 
@@ -167,6 +168,9 @@ impl App {
         self.reload_vaults();
         if let Some(v) = self.prompts.as_mut() {
             v.reload(None);
+        }
+        if self.info.as_ref().is_some_and(|v| v.kind == InfoKind::Sync) {
+            self.open_info(InfoKind::Sync);
         }
         let known: BTreeSet<String> = self.env_vault.vars.iter().map(|v| v.key.clone()).collect();
         self.add.env.retain(|k| known.contains(k));

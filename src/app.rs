@@ -46,6 +46,7 @@ use crate::updater::*;
 
 pub(crate) mod actions;
 pub(crate) mod draw;
+pub(crate) mod info;
 pub(crate) mod keys;
 pub(crate) mod mouse;
 pub(crate) mod palette;
@@ -990,6 +991,7 @@ pub(crate) struct App {
     /// `4` = References, `5` = Lessons, `6` = LLM endpoints, `7` = Servers,
     /// `8` = Claude settings, `9` = Prompts, `10` = CLI Commands, `11` = Plugins.
     pub(crate) mgmt_sel: Option<usize>,
+    pub(crate) info: Option<info::InfoView>,
     /// Multi-digit row jump: digits typed within ~1.5s accumulate here.
     pub(crate) jump_buf: String,
     pub(crate) jump_at: Option<Instant>,
@@ -1170,6 +1172,7 @@ impl App {
             help_max_scroll: std::cell::Cell::new(0),
             show_notifications: false,
             mgmt_sel: None,
+            info: None,
             jump_buf: String::new(),
             jump_at: None,
             notifications: std::collections::VecDeque::new(),
@@ -1198,6 +1201,7 @@ impl App {
             || self.gsearch.is_some()
             || self.quick_reply.is_some()
             || self.procs.is_some()
+            || self.info.is_some()
             || self.context_menu.is_some()
             || self.confirm_quit
             || self.confirm_start_all
@@ -1713,6 +1717,7 @@ impl App {
                 self.message = m;
             }
         }
+        self.poll_info();
         if self.git_view.as_mut().is_some_and(GitView::poll) {
             self.dirty = true;
         }
@@ -2141,6 +2146,7 @@ impl App {
             || !self.starting.is_empty()
             || self.git_view.as_ref().is_some_and(GitView::busy)
             || self.procs.as_ref().is_some_and(ProcList::busy)
+            || self.info.as_ref().is_some_and(|v| v.rx.is_some())
         {
             Duration::from_millis(10)
         } else if self.sampling {

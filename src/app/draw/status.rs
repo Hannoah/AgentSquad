@@ -17,6 +17,9 @@ impl App {
         if self.vault_modal.is_some() {
             return (" VAULT ", Style::default().fg(Color::Black).bg(Color::Cyan));
         }
+        if self.info.is_some() {
+            return (" INFO ", Style::default().fg(Color::Black).bg(Color::Cyan));
+        }
         if self.procs.is_some() {
             return (" PROCS ", Style::default().fg(Color::Black).bg(Color::Cyan));
         }

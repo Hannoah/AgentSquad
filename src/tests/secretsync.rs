@@ -457,3 +457,18 @@ fn validates_bare_repo_names_for_gh_auto_create() {
     assert!(!is_repo_name("https://github.com/a/b.git"));
     assert!(!is_repo_name("git@github.com:a/b.git"));
 }
+
+#[test]
+fn pending_names_what_changed_here_without_values() {
+    let w = World::new("pending");
+    let a = w.pc("a");
+    assert_eq!(pending(&a).unwrap(), None);
+    set(&a, &[("TOKEN", "one")]);
+    w.sync(&a, None).unwrap();
+    assert_eq!(pending(&a).unwrap(), Some(vec![]));
+    set(&a, &[("TOKEN", "two"), ("EXTRA", "x")]);
+    assert_eq!(
+        pending(&a).unwrap(),
+        Some(vec!["EXTRA".to_string(), "TOKEN".to_string()])
+    );
+}

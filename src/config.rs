@@ -473,7 +473,7 @@ pub fn shell() -> Vec<String> {
             .unwrap_or_else(|| "sh".into())]
     }
 }
-fn on_path(name: &str) -> bool {
+pub(crate) fn on_path(name: &str) -> bool {
     env::var_os("PATH")
         .is_some_and(|paths| env::split_paths(&paths).any(|d| d.join(name).is_file()))
 }

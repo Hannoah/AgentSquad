@@ -280,6 +280,11 @@ impl App {
                 9 => self.prompts.is_some(),
                 10 => self.vault_modal.as_ref().is_some_and(VaultModal::is_cli),
                 11 => self.vault_modal.as_ref().is_some_and(VaultModal::is_plugin),
+                12..=14 => self.info.as_ref().is_some_and(|v| {
+                    use super::info::InfoKind;
+                    let want = [InfoKind::Sync, InfoKind::Usage, InfoKind::Doctor];
+                    v.kind == want[item.idx - 12]
+                }),
                 _ => false,
             };
             if self.mgmt_sel == Some(item.idx) {
