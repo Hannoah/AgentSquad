@@ -104,20 +104,13 @@ pub fn save_tools(vault: &ToolVault) -> Result<()> {
 /// Validate a tool identifier (`[A-Za-z0-9][A-Za-z0-9_-]*`, max 64 chars).
 pub fn validate_tool_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
-    if name.is_empty() {
-        return Err("Tool name cannot be empty.".into());
-    }
-    if name.len() > 64 {
-        return Err("Tool name must be 64 characters or fewer.".into());
-    }
-    let mut chars = name.chars();
-    let first = chars.next().unwrap();
-    if !first.is_ascii_alphanumeric() {
-        return Err("Tool name must start with A-Z, a-z, or 0-9.".into());
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
-        return Err("Tool name may only contain A-Z, a-z, 0-9, -, or _.".into());
-    }
+    crate::config::check_name(
+        "Tool",
+        name,
+        &['-', '_'],
+        "A-Z, a-z, or 0-9",
+        "A-Z, a-z, 0-9, -, or _",
+    )?;
     Ok(name.to_string())
 }
 

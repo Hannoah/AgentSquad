@@ -60,20 +60,13 @@ pub fn save_refs(vault: &ReferenceVault) -> Result<()> {
 
 pub fn validate_ref_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
-    if name.is_empty() {
-        return Err("Reference name cannot be empty.".into());
-    }
-    if name.len() > 64 {
-        return Err("Reference name must be 64 characters or fewer.".into());
-    }
-    let mut chars = name.chars();
-    let first = chars.next().unwrap();
-    if !first.is_ascii_alphanumeric() {
-        return Err("Reference name must start with A-Z, a-z, or 0-9.".into());
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-        return Err("Reference name may only contain A-Z, a-z, 0-9, -, _, or .".into());
-    }
+    crate::config::check_name(
+        "Reference",
+        name,
+        &['-', '_', '.'],
+        "A-Z, a-z, or 0-9",
+        "A-Z, a-z, 0-9, -, _, or .",
+    )?;
     Ok(name.to_string())
 }
 

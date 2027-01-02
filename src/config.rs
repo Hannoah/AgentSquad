@@ -299,42 +299,64 @@ pub fn persist_under(name: &str, under: Option<&str>) -> Result<()> {
     enable_chain_ledger(&mut disk.projects, i);
     save(&disk)
 }
-/// Flip crash auto-restart for `name` on disk, re-reading the file first
-/// (see `persist_add`). Only services act on it.
+/// Change the project called `name` on disk, re-reading the file first (see
+/// `persist_add`).
+fn persist_with(name: &str, change: impl FnOnce(&mut Project)) -> Result<()> {
+    let mut disk = load()?;
+    let p = disk
+        .projects
+        .iter_mut()
+        .find(|q| q.name.eq_ignore_ascii_case(name))
+        .with_context(|| format!("Unknown project: {name}"))?;
+    change(p);
+    save(&disk)
+}
+
+/// Flip crash auto-restart for `name` on disk. Only services act on it.
 pub fn persist_restart_on_crash(name: &str, restart_on_crash: bool) -> Result<()> {
-    let mut disk = load()?;
-    let p = disk
-        .projects
-        .iter_mut()
-        .find(|q| q.name.eq_ignore_ascii_case(name))
-        .with_context(|| format!("Unknown project: {name}"))?;
-    p.restart_on_crash = restart_on_crash;
-    save(&disk)
+    persist_with(name, |p| p.restart_on_crash = restart_on_crash)
 }
-/// Pin or unpin `name` on disk, re-reading the file first (see `persist_add`).
+
+/// Pin or unpin `name` on disk.
 pub fn persist_pin(name: &str, pinned: bool) -> Result<()> {
-    let mut disk = load()?;
-    let p = disk
-        .projects
-        .iter_mut()
-        .find(|q| q.name.eq_ignore_ascii_case(name))
-        .with_context(|| format!("Unknown project: {name}"))?;
-    p.pinned = pinned;
-    save(&disk)
+    persist_with(name, |p| p.pinned = pinned)
 }
-/// Change the command and autostart of `name` on disk, re-reading the file
-/// first (see `persist_add`). An empty command means the default shell.
+
+/// Change the command and autostart of `name` on disk. An empty command means
+/// the default shell.
 pub fn persist_edit(name: &str, command: Vec<String>, autostart: bool) -> Result<()> {
-    let mut disk = load()?;
-    let p = disk
-        .projects
-        .iter_mut()
-        .find(|q| q.name.eq_ignore_ascii_case(name))
-        .with_context(|| format!("Unknown project: {name}"))?;
-    p.command = if command.is_empty() { shell() } else { command };
-    p.autostart = autostart;
-    save(&disk)
+    persist_with(name, |p| {
+        p.command = if command.is_empty() { shell() } else { command };
+        p.autostart = autostart;
+    })
 }
+
+/// The rule tool, skill and reference names share: 1 to 64 characters, an
+/// ASCII letter or digit first, then those or `extra`. `starts` and `allowed`
+/// word the error.
+pub fn check_name(
+    what: &str,
+    name: &str,
+    extra: &[char],
+    starts: &str,
+    allowed: &str,
+) -> Result<(), String> {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(format!("{what} name cannot be empty."));
+    };
+    if name.len() > 64 {
+        return Err(format!("{what} name must be 64 characters or fewer."));
+    }
+    if !first.is_ascii_alphanumeric() {
+        return Err(format!("{what} name must start with {starts}."));
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || extra.contains(&c)) {
+        return Err(format!("{what} name may only contain {allowed}."));
+    }
+    Ok(())
+}
+
 /// Point every project on server address `old` at `new` (same folder, so
 /// names stay). Returns how many moved.
 pub fn rehost(projects: &mut [Project], old: &str, new: &str) -> usize {

@@ -66,20 +66,13 @@ pub fn save_skills(vault: &SkillVault) -> Result<()> {
 /// Validate and normalize a skill slug (`[a-z0-9][a-z0-9_-]*`, max 64 chars).
 pub fn validate_skill_name(raw: &str) -> Result<String, String> {
     let name = raw.trim().to_ascii_lowercase();
-    if name.is_empty() {
-        return Err("Skill name cannot be empty.".into());
-    }
-    if name.len() > 64 {
-        return Err("Skill name must be 64 characters or fewer.".into());
-    }
-    let mut chars = name.chars();
-    let first = chars.next().unwrap();
-    if !first.is_ascii_alphanumeric() {
-        return Err("Skill name must start with a-z or 0-9.".into());
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
-        return Err("Skill name may only contain a-z, 0-9, -, or _.".into());
-    }
+    crate::config::check_name(
+        "Skill",
+        &name,
+        &['-', '_'],
+        "a-z or 0-9",
+        "a-z, 0-9, -, or _",
+    )?;
     Ok(name)
 }
 
