@@ -59,6 +59,8 @@ addEventListener('pagehide', () => {
   $('open').hidden = false;
 });
 
+// Disabled in the HTML until the scripts are here.
+$('go').disabled = false;
 $('open').addEventListener('submit', async event => {
   event.preventDefault();
   const file = $('file').files[0];
