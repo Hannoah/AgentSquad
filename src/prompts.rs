@@ -228,7 +228,8 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | 'ㄱ'..='ㆎ' | '가'..='힣')
 }
 
-/// `body` cut into plain text and `{name}` variables, in order.
+/// `body` cut into plain text and `{name}` variables, in order. `{{name}}` is
+/// the text `{name}`; `${{name}}` (CI expressions) is left as written.
 fn pieces(body: &str) -> Vec<(&str, Option<&str>)> {
     let mut out = Vec::new();
     let (mut start, mut from) = (0, 0);
@@ -239,7 +240,21 @@ fn pieces(body: &str) -> Vec<(&str, Option<&str>)> {
             .take_while(|&c| is_name_char(c))
             .map(char::len_utf8)
             .sum();
-        if len > 0 && body[name_at + len..].starts_with('}') {
+        let inner = body[name_at..].strip_prefix('{').map_or(0, |rest| {
+            rest.chars()
+                .take_while(|&c| is_name_char(c))
+                .map(char::len_utf8)
+                .sum()
+        });
+        if inner > 0 && body[name_at + 1 + inner..].starts_with("}}") {
+            let end = name_at + inner + 3;
+            if !body[..open].ends_with('$') {
+                out.push((&body[start..open], None));
+                out.push((&body[name_at..end - 1], None));
+                start = end;
+            }
+            from = end;
+        } else if len > 0 && body[name_at + len..].starts_with('}') {
             out.push((&body[start..open], Some(&body[name_at..name_at + len])));
             start = name_at + len + 1;
             from = start;

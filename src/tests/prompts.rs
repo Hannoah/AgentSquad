@@ -45,7 +45,7 @@ fn variables_fill_once_and_leave_other_braces() {
     let body = "{대상} {x} {대상} {\"a\": 1} {} {{x}}";
     assert_eq!(variables(body), ["대상", "x"]);
     let values = BTreeMap::from([("대상".to_string(), "{x}".to_string())]);
-    assert_eq!(fill(body, &values), "{x} {x} {x} {\"a\": 1} {} {{x}}");
+    assert_eq!(fill(body, &values), "{x} {x} {x} {\"a\": 1} {} {x}");
 }
 
 #[test]
@@ -87,4 +87,15 @@ fn tags_cannot_inject_header_lines_and_bad_ids_are_refused() {
     assert!(history(&d, "../outside").is_empty());
     assert!(delete(&d, "../outside").is_err());
     let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn doubled_braces_are_literal_except_after_a_dollar() {
+    let none = Default::default();
+    assert_eq!(
+        fill("{{e}} ${{x}} ${{ y }} {{z}", &none),
+        "{e} ${{x}} ${{ y }} {{z}"
+    );
+    assert!(variables("{{e}} ${{x}}").is_empty());
+    assert_eq!(variables("{{e}} {f}"), ["f"]);
 }

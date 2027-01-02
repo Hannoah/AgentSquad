@@ -536,12 +536,7 @@ pub fn command_line(_pid: u32) -> Option<String> {
     None
 }
 
-#[cfg(windows)]
-pub fn descendant_pids(root: u32) -> Vec<u32> {
-    descendant_pids_from_map(root, &snapshot_table().children)
-}
-
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn descendant_pids(root: u32) -> Vec<u32> {
     descendant_pids_from_map(root, &snapshot_table().children)
 }
@@ -555,7 +550,7 @@ pub fn descendant_pids(_root: u32) -> Vec<u32> {
 /// Terminates every enumerated descendant (and the root) directly instead of
 /// asking a live wrapper to take its tree down, so already-orphaned
 /// grandchildren die too. Missing or denied PIDs are skipped silently.
-#[cfg(windows)]
+#[cfg(any(unix, windows))]
 pub fn kill_tree_by_pid(root: u32) {
     kill_trees(&[root]);
 }
@@ -604,10 +599,6 @@ pub fn kill_trees(roots: &[u32]) {
             }
         }
     }
-}
-#[cfg(unix)]
-pub fn kill_tree_by_pid(root: u32) {
-    kill_trees(&[root]);
 }
 #[cfg(unix)]
 pub fn kill_trees(roots: &[u32]) {

@@ -2802,9 +2802,15 @@ fn prompts_popup_searches_fills_variables_and_restores_a_version() {
     // No session to send to: the popup stays and says so.
     app.on_key(key(KeyCode::Enter), 30, 100);
     assert!(screen(&mut app).contains("Fill in"));
-    app.on_paste("main.rs".into());
+    app.on_paste("main.rs\r\nlib.rs\n".into());
+    let shown = screen(&mut app);
+    assert!(shown.contains("main.rs⏎lib.rs"), "{shown}");
+    assert!(shown.contains("Preview") && shown.contains("check main.rs"));
     app.on_key(key(KeyCode::Enter), 30, 100);
     assert!(app.prompts.is_some() && app.message.0.contains("No project"));
+    // A refused send keeps what was typed.
+    assert!(screen(&mut app).contains("main.rs⏎lib.rs"));
+    app.on_key(key(KeyCode::Esc), 30, 100);
     // History shows the change and restoring brings the old text back.
     app.on_key(key(KeyCode::Char('h')), 30, 100);
     let shown = screen(&mut app);
@@ -2822,8 +2828,11 @@ fn prompts_popup_searches_fills_variables_and_restores_a_version() {
     app.on_key(key(KeyCode::Char('n')), 30, 100);
     assert!(prompts::load(&dir, "p1").is_some());
     app.on_key(key(KeyCode::Char('d')), 30, 100);
+    fs::create_dir_all(dir.join("secret-sync")).unwrap();
+    fs::write(dir.join("secret-sync").join("synced"), "x").unwrap();
     app.on_key(key(KeyCode::Char('y')), 30, 100);
     assert!(prompts::deleted(&dir, "p1"));
+    assert!(app.message.0.contains("Press s"), "{}", app.message.0);
     // Pasting on the list saves a new prompt; CR is a line break.
     app.paste_prompts("New one\rsecond");
     assert_eq!(
@@ -2891,6 +2900,7 @@ fn a_prompt_reaches_a_running_session_as_one_paste() {
         if !bracketed {
             app.on_key(key(KeyCode::Char('y')), 24, 80);
         }
+        assert!(app.prompts.is_some());
         assert!(app.message.0.contains("waiting"), "{}", app.message.0);
         let s = app.sessions[0].as_mut().unwrap();
         (s.cached_needs_input, s.last_output) = asked;
@@ -3000,5 +3010,30 @@ fn plugins_modal_registers_and_enables_in_local_settings() {
 
     std::env::remove_var("AGENTSQUAD_PLUGINS");
     std::env::remove_var("AGENTSQUAD_ENV");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_prompt_is_not_hidden_by_the_search() {
+    let _guard = env_lock();
+    let dir = env::temp_dir().join(format!("squad-test-new-search-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    env::set_var("AGENTSQUAD_PROMPTS", &dir);
+    env::set_var("AGENTSQUAD_ENV", dir.join("env.toml"));
+    let _ = crate::secretsync::keep_local(&dir.join("env.toml"));
+    let mut app = App::new(Config::default(), None);
+    let mut view = crate::app::prompts::PromptView::open(dir.clone()).unwrap();
+    view.query.set("zzz");
+    app.prompts = Some(view);
+    let req = crate::app::prompts::EditRequest {
+        id: "fresh".into(),
+        text: String::new(),
+    };
+    app.finish_edit(&req, Some(("hello".into(), dir.join("edit.tmp"))));
+    let v = app.prompts.as_ref().unwrap();
+    assert_eq!(v.current().map(|p| p.id.as_str()), Some("fresh"));
+    env::remove_var("AGENTSQUAD_PROMPTS");
+    env::remove_var("AGENTSQUAD_ENV");
     let _ = fs::remove_dir_all(&dir);
 }

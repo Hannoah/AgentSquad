@@ -33,7 +33,21 @@ pub(crate) enum PromptMode {
     },
     ConfirmDelete,
     /// A many-line prompt going to a program without bracketed paste.
-    ConfirmLines(String),
+    /// `back` is where Esc or a refused send returns, typed values intact.
+    ConfirmLines {
+        body: String,
+        back: Box<PromptMode>,
+    },
+}
+
+/// `body` with the typed values in: what the preview shows and Enter sends.
+pub(crate) fn filled(body: &str, names: &[String], values: &[LineInput]) -> String {
+    let values = names
+        .iter()
+        .cloned()
+        .zip(values.iter().map(LineInput::as_str))
+        .collect();
+    prompts::fill(body, &values)
 }
 
 pub(crate) struct PromptView {
@@ -189,15 +203,15 @@ impl App {
                 KeyCode::Enter if *at + 1 < names.len() => *at += 1,
                 KeyCode::Enter => {
                     let then = *then;
-                    let filled = names
-                        .iter()
-                        .cloned()
-                        .zip(values.iter().map(LineInput::as_str))
-                        .collect();
-                    let body = v.current().map(|p| prompts::fill(&p.body, &filled));
-                    v.mode = PromptMode::List;
+                    let back = std::mem::replace(&mut v.mode, PromptMode::List);
+                    let body = match (&back, v.current()) {
+                        (PromptMode::Vars { names, values, .. }, Some(p)) => {
+                            Some(filled(&p.body, names, values))
+                        }
+                        _ => None,
+                    };
                     if let Some(body) = body {
-                        return self.use_prompt(v, then, body);
+                        return self.use_prompt(v, then, body, back);
                     }
                 }
                 _ => {
@@ -213,10 +227,13 @@ impl App {
                 if k.code == KeyCode::Char('y') {
                     if let Some(id) = v.current().map(|p| p.id.clone()) {
                         match prompts::delete(&v.dir, &id) {
-                            Ok(()) => self.set_message(
-                                "Prompt moved to prompts/.trash".to_string(),
-                                Notice::Info,
-                            ),
+                            Ok(()) => {
+                                self.set_message(
+                                    "Prompt moved to prompts/.trash".to_string(),
+                                    Notice::Info,
+                                );
+                                self.remind_unsent();
+                            }
                             Err(e) => self.set_message(format!("{e:#}"), Notice::Error),
                         }
                         v.reload(None);
@@ -224,12 +241,13 @@ impl App {
                 }
                 v.mode = PromptMode::List;
             }
-            PromptMode::ConfirmLines(body) => {
+            PromptMode::ConfirmLines { body, back } => {
                 let body = std::mem::take(body);
-                v.mode = PromptMode::List;
-                if k.code == KeyCode::Char('y') {
-                    return !self.send_prompt(&body, true);
+                let back = std::mem::replace(&mut **back, PromptMode::List);
+                if k.code == KeyCode::Char('y') && self.send_prompt(&body, true) {
+                    return false;
                 }
+                v.mode = back;
             }
             PromptMode::History { versions, sel } => match k.code {
                 KeyCode::Esc | KeyCode::Char('h') | KeyCode::Char('q') => v.mode = PromptMode::List,
@@ -246,7 +264,10 @@ impl App {
                 KeyCode::Char('r') => {
                     if let Some((_, old)) = versions.get(*sel) {
                         match prompts::save(&v.dir, old) {
-                            Ok(_) => self.set_message("Version restored".to_string(), Notice::Info),
+                            Ok(_) => {
+                                self.set_message("Version restored".to_string(), Notice::Info);
+                                self.remind_unsent();
+                            }
                             Err(e) => self.set_message(format!("{e:#}"), Notice::Error),
                         }
                     }
@@ -308,7 +329,9 @@ impl App {
                     if let Some(body) = v.current().map(|p| p.body.clone()) {
                         let names = prompts::variables(&body);
                         if names.is_empty() {
-                            return self.use_prompt(v, then, body);
+                            // Still filled: `{{name}}` is unescaped.
+                            let body = filled(&body, &[], &[]);
+                            return self.use_prompt(v, then, body, PromptMode::List);
                         }
                         v.mode = PromptMode::Vars {
                             then,
@@ -324,12 +347,25 @@ impl App {
         true
     }
 
-    /// Copy or send `body`; false closes the popup.
-    fn use_prompt(&mut self, v: &mut PromptView, then: PromptUse, body: String) -> bool {
+    /// Copy or send `body`; false closes the popup. `back` is the mode to
+    /// stay in when it does not go.
+    fn use_prompt(
+        &mut self,
+        v: &mut PromptView,
+        then: PromptUse,
+        body: String,
+        back: PromptMode,
+    ) -> bool {
         if then == PromptUse::Copy {
             match crate::sys::set_clipboard(&body) {
-                Ok(()) => self.set_message("Prompt copied".to_string(), Notice::Info),
-                Err(e) => self.set_message(e, Notice::Error),
+                Ok(()) => {
+                    self.set_message("Prompt copied".to_string(), Notice::Info);
+                    v.mode = PromptMode::List;
+                }
+                Err(e) => {
+                    self.set_message(e, Notice::Error);
+                    v.mode = back;
+                }
             }
             return true;
         }
@@ -342,10 +378,15 @@ impl App {
         // With nothing running, `send_prompt` says so.
         let one_line_each = running.is_some_and(|s| !s.parser.screen().bracketed_paste());
         if clean(&body).contains('\n') && one_line_each {
-            v.mode = PromptMode::ConfirmLines(body);
+            let back = Box::new(back);
+            v.mode = PromptMode::ConfirmLines { body, back };
             return true;
         }
-        !self.send_prompt(&body, false)
+        if self.send_prompt(&body, false) {
+            return false;
+        }
+        v.mode = back;
+        true
     }
 
     /// Type `body` and Enter into the selected project's session. Returns
@@ -412,9 +453,16 @@ impl App {
             _ => None,
         };
         if let Some(input) = input {
-            // One line: a line break becomes a space, not nothing.
-            let line = data.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ");
-            for ch in line.chars().filter(|&c| !c.is_control()) {
+            // A variable keeps its line breaks; the search is one line, where
+            // a break becomes a space, not nothing.
+            let text = data.replace("\r\n", "\n").replace('\r', "\n");
+            let text = if typing {
+                text.replace('\n', " ")
+            } else {
+                text.trim_end_matches('\n').to_string()
+            };
+            let text = text.replace('\t', " ");
+            for ch in text.chars().filter(|&c| c == '\n' || !c.is_control()) {
                 input.insert(ch);
             }
             if typing {
@@ -470,6 +518,10 @@ impl App {
                 Ok(_) => {
                     self.set_message(format!("Saved {}", p.title), Notice::Info);
                     if request.text.is_empty() {
+                        // A search would hide the new one.
+                        if let Some(v) = self.prompts.as_mut() {
+                            v.query.clear();
+                        }
                         self.offer_sync();
                     }
                     self.remind_unsent();

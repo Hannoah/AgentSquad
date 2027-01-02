@@ -538,7 +538,7 @@ impl App {
             PromptMode::History { .. } => &[("↑↓", "version"), ("r", "restore"), ("Esc", "back")],
             PromptMode::Vars { .. } => &[("↑↓/Tab", "field"), ("Enter", "next"), ("Esc", "back")],
             PromptMode::ConfirmDelete => &[("y", "delete"), ("Esc", "keep")],
-            PromptMode::ConfirmLines(_) => &[("y", "send anyway"), ("Esc", "cancel")],
+            PromptMode::ConfirmLines { .. } => &[("y", "send anyway"), ("Esc", "cancel")],
         };
         let search = if v.typing || !v.query.is_empty() {
             format!("· /{} ", v.query.as_str())
@@ -644,7 +644,7 @@ impl App {
                     values,
                     at,
                 },
-                Some(_),
+                Some(p),
             ) => {
                 let verb = if *then == PromptUse::Copy {
                     "copy"
@@ -666,6 +666,8 @@ impl App {
                     )];
                     if i == *at {
                         let (l, c, r) = value.render_parts();
+                        let c = if c == '\n' { '⏎' } else { c };
+                        let (l, r) = (l.replace('\n', "⏎"), r.replace('\n', "⏎"));
                         let (l, c, r) = input_window(&l, c, &r, avail);
                         row.push(Span::raw(l));
                         row.push(Span::styled(
@@ -674,17 +676,21 @@ impl App {
                         ));
                         row.push(Span::raw(r));
                     } else {
-                        row.push(Span::raw(value.as_str()));
+                        row.push(Span::raw(value.as_str().replace('\n', "⏎")));
                     }
                     lines.push(Line::from(row));
                 }
                 // Keep the active field on screen.
                 scroll = (*at + 3).saturating_sub(usize::from(right.height));
+                lines.push(Line::from(""));
+                lines.extend(plain("Preview", dim));
+                let body = crate::app::prompts::filled(&p.body, names, values);
+                lines.extend(plain(&body, Style::default()));
             }
             (mode, Some(p)) => {
                 let question = match mode {
                     PromptMode::ConfirmDelete => Some("Delete this prompt? (y/Esc)"),
-                    PromptMode::ConfirmLines(_) => {
+                    PromptMode::ConfirmLines { .. } => {
                         Some("This program takes each line as Enter. Send anyway? (y/Esc)")
                     }
                     _ => None,
@@ -696,13 +702,17 @@ impl App {
                     lines.extend(plain(&format!("#{}", p.tags.join(" #")), dim));
                 }
                 lines.push(Line::from(""));
-                lines.extend(plain(&p.body, Style::default()));
+                let body = match mode {
+                    PromptMode::ConfirmLines { body, .. } => body,
+                    _ => &p.body,
+                };
+                lines.extend(plain(body, Style::default()));
             }
         }
         // A question is at the top and must stay visible.
         if matches!(
             v.mode,
-            PromptMode::ConfirmDelete | PromptMode::ConfirmLines(_)
+            PromptMode::ConfirmDelete | PromptMode::ConfirmLines { .. }
         ) {
             scroll = 0;
         }
