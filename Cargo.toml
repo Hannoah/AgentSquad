@@ -1,6 +1,6 @@
 [package]
 name = "agentsquad"
-version = "0.15.105"
+version = "0.15.106"
 edition = "2021"
 description = "Lightweight project-based terminal session manager"
 license = "MIT"
@@ -24,6 +24,8 @@ unicode-width = "0.2"
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
 argon2 = "0.6.0"
+# The phone link of `squad secret phone`, drawn in the terminal.
+qrcode = { version = "0.15", default-features = false }
 chacha20poly1305 = "0.11.0"
 getrandom = "0.4.4"
 

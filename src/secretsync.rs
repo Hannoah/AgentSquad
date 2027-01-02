@@ -231,6 +231,83 @@ pub fn remote_url(env_file: &Path) -> Option<String> {
     })
 }
 
+/// The web viewer in `docs/`.
+const VIEWER: &str = "https://hannoah.github.io/AgentSquad/";
+
+/// `owner/name` of a github.com remote.
+fn github_repo(remote: &str) -> Option<&str> {
+    let path = remote
+        .strip_prefix("https://github.com/")
+        .or_else(|| remote.strip_prefix("git@github.com:"))
+        .or_else(|| remote.strip_prefix("ssh://git@github.com/"))?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    (path.split('/').count() == 2).then_some(path)
+}
+
+/// The link that opens the viewer on a phone. The token stays in the fragment,
+/// which the browser does not send to the page's host.
+pub fn phone_link(remote: &str, token: &str) -> Result<String> {
+    let repo = github_repo(remote).context("The phone link needs a github.com sync repository")?;
+    // A classic `ghp_` or `gho_` token reaches far more than this repository.
+    if !token.starts_with("github_pat_")
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        bail!("Paste a fine-grained token (it starts with github_pat_)");
+    }
+    Ok(format!("{VIEWER}#r={repo}&t={token}"))
+}
+
+/// Whether `token` can download the vault, so a wrong one fails here and not
+/// on the phone. The token goes to curl on stdin, out of `ps`.
+pub fn check_phone_token(remote: &str, token: &str) -> Result<()> {
+    use std::io::Write;
+    let repo = github_repo(remote).context("Not a github.com repository")?;
+    let mut child = Command::new(crate::updater::CURL)
+        .args([
+            "-sS",
+            "-o",
+            crate::updater::NULL_DEV,
+            "-w",
+            "%{http_code}",
+            "-K",
+            "-",
+        ])
+        .arg(format!(
+            "https://api.github.com/repos/{repo}/contents/{FILE}"
+        ))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .context("curl is needed to check the token")?;
+    child
+        .stdin
+        .take()
+        .context("curl has no stdin")?
+        .write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes())?;
+    let out = child.wait_with_output()?;
+    match text(out.stdout).as_str() {
+        "200" => Ok(()),
+        code => bail!(
+            "This token cannot read {repo}/{FILE} (HTTP {code}). Give it that repository with Contents: Read-only"
+        ),
+    }
+}
+
+/// `link` as a QR code a phone camera reads from the terminal.
+pub fn qr(link: &str) -> Result<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow::anyhow!("QR code: {e}"))?;
+    // Swapped: terminals are mostly dark, and the code must be dark on light.
+    Ok(code
+        .render::<Dense1x2>()
+        .dark_color(Dense1x2::Light)
+        .light_color(Dense1x2::Dark)
+        .build())
+}
+
 /// Names of what changed here since the last sync, read without the network
 /// or the password. None when this PC has never synced or holds no key.
 pub fn pending(env_file: &Path) -> Result<Option<Vec<String>>> {

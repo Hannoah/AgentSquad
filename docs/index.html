@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>squad 비밀값 보기</title>
@@ -11,9 +11,10 @@
 <body>
 <main>
 <h1>squad 비밀값 보기</h1>
-<p class="note">파일과 비밀번호는 이 기기 밖으로 보내지 않고, 저장하지도 않습니다.</p>
+<p class="note">비밀번호와 값은 이 기기 밖으로 보내지 않습니다. 내 링크로 열면 GitHub에서 암호화 파일만 받아옵니다.</p>
 <form id="open">
   <input id="file" type="file" aria-label="secrets.bin 파일">
+  <input type="text" name="username" autocomplete="username" value="squad" hidden>
   <input id="password" type="password" autocomplete="current-password" placeholder="동기화 비밀번호" aria-label="동기화 비밀번호">
   <button class="go" id="go" disabled>열기</button>
 </form>

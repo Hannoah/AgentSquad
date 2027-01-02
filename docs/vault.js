@@ -6,6 +6,27 @@ const MAGICS = ['SQSEC1', 'SQSEC2', 'SQSEC3', 'SQSEC4'];
 const HEAD = 6 + 16; // magic, salt
 const NONCE = 24;
 
+/** The `{repo, token}` a phone link carries in its `#`, or null. */
+export function parseLink(hash) {
+  const p = new URLSearchParams(hash.replace(/^#/, ''));
+  const repo = p.get('r') ?? '', token = p.get('t') ?? '';
+  const ok = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo) && !/\/\.\.?$/.test(repo) && /^\w+$/.test(token);
+  return ok ? { repo, token } : null;
+}
+
+export class Expired extends Error {}
+
+/** The vault file of `link`'s repository, fetched now. */
+export async function download({ repo, token }, fetch) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/secrets.bin`, {
+    headers: { Accept: 'application/vnd.github.raw+json', Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if ([401, 403, 404].includes(res.status)) throw new Expired();
+  if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 export class NotVault extends Error {}
 export class WrongPassword extends Error {}
 

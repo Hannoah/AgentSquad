@@ -26,7 +26,7 @@ const TAR: &str = if cfg!(windows) { "tar.exe" } else { "tar" };
 /// Neither a request nor a redirect may leave https.
 const HTTPS_ONLY: [&str; 4] = ["--proto", "=https", "--proto-redir", "=https"];
 /// Where curl writes a body we discard.
-const NULL_DEV: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+pub(crate) const NULL_DEV: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// How long a successful update check is reused (and how often the
 /// background watcher looks again while squad stays open).
 const CHECK_COOLDOWN_SECS: u64 = 900;

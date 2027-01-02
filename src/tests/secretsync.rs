@@ -522,3 +522,22 @@ fn write_the_viewer_fixture() {
     let data = seal(&key, &viewer_vars()).unwrap();
     fs::write("tools/viewer-fixture.bin", data).unwrap();
 }
+
+#[test]
+fn the_phone_link_takes_only_a_fine_grained_token() {
+    let token = "github_pat_abc_123";
+    for remote in [
+        "https://github.com/me/agentsquad-sync.git",
+        "git@github.com:me/agentsquad-sync",
+    ] {
+        assert_eq!(
+            phone_link(remote, token).unwrap(),
+            "https://hannoah.github.io/AgentSquad/#r=me/agentsquad-sync&t=github_pat_abc_123"
+        );
+    }
+    assert!(phone_link("https://gitlab.com/me/x.git", token).is_err());
+    assert!(phone_link("https://github.com/me/x", "ghp_classic").is_err());
+    assert!(phone_link("https://github.com/me/x", "github_pat_a&r=b").is_err());
+    let code = qr(&phone_link("https://github.com/me/x", token).unwrap()).unwrap();
+    assert!(code.lines().count() > 20);
+}

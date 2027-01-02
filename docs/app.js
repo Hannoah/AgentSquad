@@ -1,4 +1,4 @@
-import { openVault, NotVault, WrongPassword } from './vault.js';
+import { openVault, parseLink, download, Expired, NotVault, WrongPassword } from './vault.js';
 
 const icon = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 const EYE = icon('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>');
@@ -8,6 +8,10 @@ const DONE = icon('<path d="M4 12l5 5L20 6"/>');
 const $ = id => document.getElementById(id);
 const list = $('list'), q = $('q'), status = $('status');
 let data = [];
+// A phone link fetches the file itself: only the password is left to type.
+const link = parseLink(location.hash);
+$('file').hidden = !!link;
+addEventListener('hashchange', () => location.reload());
 const shown = new Set();
 
 function button(label, svg, onClick) {
@@ -64,11 +68,12 @@ $('go').disabled = false;
 $('open').addEventListener('submit', async event => {
   event.preventDefault();
   const file = $('file').files[0];
-  if (!file) { status.textContent = '파일을 먼저 골라 주세요.'; return; }
+  if (!link && !file) { status.textContent = '파일을 먼저 골라 주세요.'; return; }
   $('go').disabled = true;
   status.textContent = '여는 중…';
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = link ? await download(link, fetch.bind(window))
+      : new Uint8Array(await file.arrayBuffer());
     data = await openVault(bytes, $('password').value, hashwasm.argon2id);
     $('password').value = '';
     $('open').hidden = true;
@@ -76,7 +81,8 @@ $('open').addEventListener('submit', async event => {
     status.textContent = data.length + '개를 열었어요.';
     draw();
   } catch (e) {
-    status.textContent = e instanceof NotVault ? 'squad 비밀값 파일이 아니거나, 더 새 버전의 파일이에요.'
+    status.textContent = e instanceof Expired ? '링크가 만료됐어요. PC에서 squad secret phone을 다시 실행해 주세요.'
+      : e instanceof NotVault ? 'squad 비밀값 파일이 아니거나, 더 새 버전의 파일이에요.'
       : e instanceof WrongPassword ? '비밀번호가 틀렸거나 파일이 손상됐어요.'
       : '열지 못했어요: ' + e.message;
   } finally {

@@ -490,7 +490,7 @@ fn report_env_propagation(
 
 fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
     const USAGE: &str =
-        "Usage: squad secret <list | set KEY [VALUE] | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs]>";
+        "Usage: squad secret <list | set KEY [VALUE] | remove KEY | apply <project> [KEY...] | unapply <project> KEY... | sync [<private-repo-url>] [--mine | --theirs] | phone>";
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let vault = envvault::load_env()?;
@@ -571,6 +571,24 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             let p = find_project(c, name)?;
             let removed = envvault::remove_dotenv(&p.path, &args[2..])?;
             println!("Updated {}/.env (-{removed} removed)", p.name);
+            Ok(())
+        }
+        Some("phone") => {
+            let path = envvault::env_path()?;
+            let remote = secretsync::remote_url(&path)
+                .context("Connect sync first: squad secret sync <private-repo-url>")?;
+            println!("Make a token (once): https://github.com/settings/personal-access-tokens/new?name=squad-phone&contents=read&expires_in=366");
+            println!("There choose: Repository access > Only select repositories > your sync repository.");
+            let token = secretsync::read_password("Paste the token")?;
+            let token = token.trim();
+            let link = secretsync::phone_link(&remote, token)?;
+            secretsync::check_phone_token(&remote, token)?;
+            println!("\n{}\n", secretsync::qr(&link)?);
+            println!(
+                "Scan with the phone camera, bookmark the page, then type the vault password."
+            );
+            println!("Or send yourself this link:\n{link}");
+            println!("\nThe code and link hold the token: do not share or screenshot them.");
             Ok(())
         }
         Some("sync") => {
