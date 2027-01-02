@@ -3239,3 +3239,37 @@ fn a_long_prompt_preview_can_be_scrolled() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dragging_over_a_popup_selects_its_text_without_the_borders() {
+    let mut app = App::new(Config::default(), None);
+    app.mode = Mode::Help;
+    let area = Size::new(100, 30);
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let (col, row) = (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            "Navigation"
+                .chars()
+                .zip(x..area.width)
+                .map(|(c, x)| buf[(x, y)].symbol() == c.to_string())
+                .filter(|&ok| ok)
+                .count()
+                == 10
+        })
+        .unwrap();
+    let down = MouseEventKind::Down(MouseButton::Left);
+    app.on_mouse(mouse(down, col, row), area, 27, 70);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    app.on_mouse(mouse(drag, col + 9, row), area, 27, 70);
+    term.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.screen_text, "Navigation");
+    // Past the popup's edge and onto the next row: still only its own text.
+    app.on_mouse(mouse(drag, 99, row + 1), area, 27, 70);
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(app.screen_text.contains("Enter"), "{}", app.screen_text);
+    assert!(!app.screen_text.contains('│'), "{}", app.screen_text);
+    assert_eq!(app.mode, Mode::Help);
+}

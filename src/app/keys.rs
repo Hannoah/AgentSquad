@@ -23,6 +23,7 @@ impl App {
             return;
         }
         self.sel = None;
+        self.screen_sel = None;
         if self.sync_form.is_some() {
             self.key_sync_form(k);
             return;

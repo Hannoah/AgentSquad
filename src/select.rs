@@ -19,6 +19,10 @@ impl Selection {
             moved: false,
         }
     }
+    /// The cell the drag started on.
+    pub fn anchor(&self) -> (u16, u16) {
+        self.anchor
+    }
     pub fn drag_to(&mut self, at: (u16, u16)) {
         self.head = at;
         self.moved |= at != self.anchor;

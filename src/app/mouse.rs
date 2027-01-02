@@ -84,7 +84,38 @@ impl App {
         (row.saturating_sub(inner.y), col.saturating_sub(inner.x))
     }
 
+    /// Dragging copies anywhere: the terminal pane has its own selection, and
+    /// everything else (popups, lists, the status bar) is copied as drawn.
     pub(crate) fn on_mouse(&mut self, m: MouseEvent, area: Size, rows: u16, cols: u16) {
+        let at = (m.row, m.column);
+        match m.kind {
+            MouseEventKind::Drag(MouseButton::Left) if self.sel.is_none() => {
+                if let Some(sel) = self.screen_sel.as_mut() {
+                    sel.drag_to(at);
+                    self.dirty = true;
+                }
+                return;
+            }
+            MouseEventKind::Up(MouseButton::Left)
+                if self.sel.is_none() && self.screen_sel.take().is_some_and(|s| s.moved) =>
+            {
+                let text = std::mem::take(&mut self.screen_text);
+                self.copy_text(&text);
+                return;
+            }
+            _ => {}
+        }
+        if matches!(m.kind, MouseEventKind::Down(_)) || wheel_lines(m.kind).is_some() {
+            self.screen_sel = None;
+        }
+        self.mouse_action(m, area, rows, cols);
+        if m.kind == MouseEventKind::Down(MouseButton::Left) && self.sel.is_none() {
+            self.screen_sel = Some(Selection::new(0, at));
+            self.screen_text.clear();
+        }
+    }
+
+    fn mouse_action(&mut self, m: MouseEvent, area: Size, rows: u16, cols: u16) {
         // The sync dialog is keyboard only; clicks must not reach what it covers.
         if self.sync_form.is_some() {
             return;

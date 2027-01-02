@@ -1296,6 +1296,10 @@ impl App {
             return;
         };
         let text = s.parser.screen().contents_between(r1, c1, r2, c2 + 1);
+        self.copy_text(&text);
+    }
+
+    pub(super) fn copy_text(&mut self, text: &str) {
         let text = text.trim_end();
         self.message = if text.is_empty() {
             ("Nothing to copy".to_string(), Notice::Warn)

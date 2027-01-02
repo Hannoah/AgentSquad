@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.106 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.107 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.106
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.107
 ```
 
 To install elsewhere:
@@ -202,7 +202,7 @@ case-insensitively by `remove` and `start`.
 | `S` | Start all stopped sessions |
 | `U` | Open the update prompt when a new release has been detected |
 | `PgUp` / `PgDn` | Scroll the selected terminal (`Shift+PgUp` / `Shift+PgDn` while inside it; `Shift+End` or typing returns to live) |
-| Drag | Select text in a terminal pane; it is copied to the clipboard when you let go (`Ctrl+C` copies a selection too) |
+| Drag | Select text anywhere (terminal, popup, list, status bar); it is copied to the clipboard when you let go |
 | Mouse wheel | Scroll the selected terminal |
 | `Ctrl+Q`, middle-click | Back to the manager (from inside a terminal; clicking the project list works too) |
 | `Alt+1`–`Alt+9` (macOS: `Option+1`–`Option+9`) | Switch to that project, also from inside a terminal (a stopped one lands on the manager) |

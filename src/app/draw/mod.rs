@@ -46,6 +46,54 @@ pub(crate) fn scrollbar(f: &mut Frame, area: Rect, len: usize, pos: usize) {
 /// Folder rows the add form shows at once; the list scrolls past this.
 pub(super) const PICK_ROWS: usize = 6;
 
+/// Highlight `sel` and return its text. The drag stays inside the box it
+/// started in, so a popup's borders and what lies beside it are not copied.
+fn select_on_screen(buf: &mut ratatui::buffer::Buffer, sel: Selection) -> String {
+    let area = buf.area;
+    let ((r0, c0), (r1, c1)) = sel.span();
+    let border = |buf: &ratatui::buffer::Buffer, x: u16, y: u16| {
+        buf.cell((x, y))
+            .is_some_and(|c| matches!(c.symbol(), "│" | "┃" | "║" | "█" | "░"))
+    };
+    let (row, col) = sel.anchor();
+    let left = (0..col)
+        .rev()
+        .find(|&x| border(buf, x, row))
+        .map_or(0, |x| x + 1);
+    let right = (col.saturating_add(1)..area.width)
+        .find(|&x| border(buf, x, row))
+        .unwrap_or(area.width)
+        .saturating_sub(1);
+    let hit = Style::default().bg(Color::Blue).fg(Color::White);
+    let mut lines = Vec::new();
+    for y in r0..=r1.min(area.height.saturating_sub(1)) {
+        let from = if y == r0 { c0.max(left) } else { left };
+        let to = if y == r1 { c1.min(right) } else { right };
+        let mut line = String::new();
+        // A wide character owns the next cell too.
+        let mut skip = 0;
+        for x in left..=to {
+            let Some(cell) = buf.cell_mut((x, y)) else {
+                continue;
+            };
+            let covered = skip > 0;
+            skip = if covered {
+                skip - 1
+            } else {
+                width(cell.symbol()).saturating_sub(1)
+            };
+            if x >= from {
+                cell.set_style(hit);
+                if !covered {
+                    line.push_str(cell.symbol());
+                }
+            }
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    lines.join("\n")
+}
+
 impl App {
     pub(crate) fn draw(&mut self, f: &mut Frame) {
         let sidebar = self.side_w(f.area().width);
@@ -99,6 +147,9 @@ impl App {
             && self.message.0 != self.hints
         {
             self.draw_urgent_toast(f);
+        }
+        if let Some(sel) = self.screen_sel.filter(|s| s.moved) {
+            self.screen_text = select_on_screen(f.buffer_mut(), sel);
         }
     }
 

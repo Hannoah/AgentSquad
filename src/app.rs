@@ -897,6 +897,10 @@ pub(crate) struct App {
     pub(crate) add: AddForm,
     /// Text being selected (or just copied) in the terminal pane.
     pub(crate) sel: Option<Selection>,
+    /// A drag outside the terminal pane (popups, lists, the status bar), and
+    /// the text it covered in the last frame.
+    pub(crate) screen_sel: Option<Selection>,
+    pub(crate) screen_text: String,
     pub(crate) confirm_stop: Option<usize>,
     pub(crate) confirm_remove: Option<usize>,
     pub(crate) confirm_restart: Option<usize>,
@@ -1132,6 +1136,8 @@ impl App {
             filter_buf: LineInput::new(),
             add: AddForm::new(),
             sel: None,
+            screen_sel: None,
+            screen_text: String::new(),
             confirm_stop: None,
             confirm_remove: None,
             confirm_restart: None,
