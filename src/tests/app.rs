@@ -2877,6 +2877,11 @@ fn a_prompt_reaches_a_running_session_as_one_paste() {
                 .is_some_and(|s| s.parser.screen().contents().contains("ready"))
         });
         app.prompts = Some(crate::app::prompts::PromptView::open(dir.join("prompts")).unwrap());
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let cells = term.backend().buffer().content().iter();
+        let shown: String = cells.map(|c| c.symbol()).collect();
+        assert!(shown.contains("Prompts (1) → a "), "{shown}");
         // An agent waiting for an answer gets nothing typed into it.
         let s = app.sessions[0].as_mut().unwrap();
         let asked = (s.cached_needs_input, s.last_output);

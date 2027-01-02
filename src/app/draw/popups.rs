@@ -545,11 +545,16 @@ impl App {
         } else {
             String::new()
         };
+        // Where Enter types the prompt: the same pick `send_prompt` makes.
+        let target = self.order.get(self.selected).map_or(String::new(), |&pi| {
+            let name = sanitize_chrome_line(&self.cfg.projects[pi].name);
+            format!("→ {} ", fit(&name, 24))
+        });
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(Line::from(Span::styled(
-                format!(" Prompts ({}) {search}", v.items.len()),
+                format!(" Prompts ({}) {target}{search}", v.items.len()),
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(ratatui::style::Modifier::BOLD),
