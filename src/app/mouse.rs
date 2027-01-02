@@ -61,7 +61,8 @@ impl App {
                 h.query.insert(ch);
             }
             h.refilter();
-        } else if self.info.is_some() || self.agents.is_some() // a paste goes nowhere
+        } else if self.paste_agents(&data)
+            || self.info.is_some() // a paste goes nowhere
             || self.paste_prompts(&data)
             || self.paste_vault_modal(&data)
         {
@@ -96,17 +97,40 @@ impl App {
                 }
                 return;
             }
-            MouseEventKind::Up(MouseButton::Left)
-                if self.sel.is_none() && self.screen_sel.take().is_some_and(|s| s.moved) =>
-            {
-                let text = std::mem::take(&mut self.screen_text);
-                self.copy_text(&text);
-                return;
+            MouseEventKind::Up(MouseButton::Left) if self.sel.is_none() => {
+                let dragged = self.screen_sel.take().is_some_and(|s| s.dragged());
+                let press = self.press.take();
+                if dragged {
+                    let text = std::mem::take(&mut self.screen_text);
+                    self.copy_text(&text);
+                    return;
+                }
+                if let Some(down) = press {
+                    self.mouse_action(down, area, rows, cols);
+                    self.sel = None;
+                    return;
+                }
             }
             _ => {}
         }
         if matches!(m.kind, MouseEventKind::Down(_)) || wheel_lines(m.kind).is_some() {
             self.screen_sel = None;
+            self.press = None;
+        }
+        // Outside the bare terminal pane a press may be the start of a copy,
+        // so what it would do waits for the release.
+        if m.kind == MouseEventKind::Down(MouseButton::Left) {
+            let bare_pane = self
+                .pane_rect
+                .contains(ratatui::layout::Position::new(m.column, m.row))
+                && !self.has_modal();
+            if !bare_pane {
+                self.sel = None;
+                self.press = Some(m);
+                self.screen_sel = Some(Selection::new(0, at));
+                self.screen_text.clear();
+                return;
+            }
         }
         self.mouse_action(m, area, rows, cols);
         if m.kind == MouseEventKind::Down(MouseButton::Left) && self.sel.is_none() {
@@ -193,7 +217,12 @@ impl App {
             p.load_cmd();
             self.dirty = true;
         } else if let (Some(lines), Some(v)) = (wheel_lines(m.kind), self.agents.as_mut()) {
-            v.scroll_by(-lines);
+            let (list, _) = history_cols(history_popup(area.into()));
+            if list.contains(ratatui::layout::Position::new(m.column, m.row)) {
+                v.wheel(lines > 0);
+            } else {
+                v.scroll_by(-lines);
+            }
             self.dirty = true;
         } else if let (Some(lines), Some(v)) = (wheel_lines(m.kind), self.info.as_ref()) {
             let at = v.scroll.get() as isize - lines;
@@ -752,7 +781,7 @@ impl App {
             match self.sel {
                 // A drag copies the moment the button comes up, then clears
                 // the highlight so Ctrl+C right after sends SIGINT cleanly.
-                Some(sel) if sel.moved => {
+                Some(sel) if sel.dragged() => {
                     self.copy_selection();
                     self.sel = None;
                 }
@@ -760,8 +789,11 @@ impl App {
                 // deferred zoomed pane.
                 Some(sel) => {
                     self.sel = None;
-                    if !slot_running(&self.sessions, sel.pi)
-                        || (self.zoom && self.mode == Mode::Manager)
+                    // A short slip on a stopped session must not restart
+                    // it over the text being copied.
+                    let running = slot_running(&self.sessions, sel.pi);
+                    if (!running && !sel.moved)
+                        || (running && self.zoom && self.mode == Mode::Manager)
                     {
                         self.open_session(sel.pi, rows, cols);
                     }

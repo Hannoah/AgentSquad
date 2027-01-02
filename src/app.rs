@@ -901,6 +901,8 @@ pub(crate) struct App {
     /// the text it covered in the last frame.
     pub(crate) screen_sel: Option<Selection>,
     pub(crate) screen_text: String,
+    /// A press outside the terminal pane, acted on at release unless dragged.
+    pub(crate) press: Option<MouseEvent>,
     pub(crate) confirm_stop: Option<usize>,
     pub(crate) confirm_remove: Option<usize>,
     pub(crate) confirm_restart: Option<usize>,
@@ -1138,6 +1140,7 @@ impl App {
             sel: None,
             screen_sel: None,
             screen_text: String::new(),
+            press: None,
             confirm_stop: None,
             confirm_remove: None,
             confirm_restart: None,
@@ -1286,6 +1289,7 @@ impl App {
             || self.quick_reply.as_ref().is_some_and(|q| q.typing)
             || self.gsearch.is_some()
             || self.history.as_ref().is_some_and(|h| h.typing)
+            || self.agents.as_ref().is_some_and(|a| a.typing())
             || self.prompts.as_ref().is_some_and(|p| p.wants_text())
             || self.palette.is_some()
         {

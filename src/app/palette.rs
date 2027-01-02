@@ -108,7 +108,7 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("Start all stopped", KeyCode::Char('S'), "S", "Session"),
     item("Remove project", KeyCode::Char('d'), "d", "Session"),
     item("Memory monitor", KeyCode::Char('M'), "M", "System"),
-    item("Sync", KeyCode::Char('Y'), "Y", "System"),
+    item("Sync status", KeyCode::Char('Y'), "Y", "System"),
     item("Usage", KeyCode::Char('Q'), "Q", "System"),
     item("Doctor", KeyCode::Char('D'), "D", "System"),
     item("Secrets", KeyCode::Char('E'), "E", "Vault"),
@@ -123,7 +123,7 @@ pub(crate) const PALETTE_ITEMS: &[PaletteItem] = &[
     item("LLM endpoints", KeyCode::Char('O'), "O", "Vault"),
     item("Servers (ssh)", KeyCode::Char('V'), "V", "Vault"),
     item("Claude settings (JSON)", KeyCode::Char('C'), "C", "Vault"),
-    item("Sync across PCs", KeyCode::Null, "s", "Vault"),
+    item("Sync across PCs", KeyCode::Null, "", "Vault"),
     item("Install found update", KeyCode::Char('U'), "U", "System"),
     item(
         "Notifications (warnings/errors)",

@@ -1016,7 +1016,7 @@ Usage:
                                                      Register project (path optional for services;
                                                      --create makes folder, --env/--skill/--tool/--ref attach items,
                                                      --restart-on-crash restarts a crashed service a few times)
-  squad secret <list|set KEY [VAL]|remove KEY|apply proj|unapply proj KEY...|sync [URL]>
+  squad secret <list|set KEY [VAL]|remove KEY|apply proj|unapply proj KEY...|sync [URL]|phone>
                                                      Manage secrets, apply to .env, sync across PCs
   squad skills <list|add NAME [--path P|--prompt S] [--desc D]|remove NAME|apply proj|unapply proj NAME...>
                                                      Manage shared skills (.agents/skills + .claude/skills)
@@ -1037,7 +1037,7 @@ Usage:
 
 Manager keys:
   j/k, arrows  select · Enter  open · 1-9  jump · Home/End  first/last
-  /  filter · F/Ctrl+F  search output · G  search all · a  add · E  env · K  skills · T  tools · R  refs · O  models · V  servers · H  subagents · e  edit · f  pin · [/]  collapse · z  zoom
+  /  filter · F/Ctrl+F  search output · G  search all · a  add · E  secrets · K  skills · T  MCP · B  plugins · C  Claude settings · H  subagents · P  prompts · L  lessons · R  references · I  CLI commands · O  LLM endpoints · V  servers · e  edit · f  pin · [/]  collapse · z  zoom
   m  message · w  quick reply (?) · u  commander · W  worktree · J  merge back · b  brief (ledger) · o  order (all under a commander)
   h  history · g  git diff · M  memory monitor · Y  sync · Q  usage · D  doctor · s  stop · r  restart · d/Del  remove · S  start all · U  update
   t  attention sort · :  command palette · PgUp/PgDn  scroll · q  quit · ?  help

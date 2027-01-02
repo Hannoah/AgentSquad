@@ -78,6 +78,10 @@ fn sync_lines(env_file: &Path) -> InfoLines {
     if let Ok(at) = fs::metadata(synced).and_then(|m| m.modified()) {
         out.push(line(Tone::Plain, format!("Last sync: {}", ago(at))));
     }
+    out.push(line(
+        Tone::Plain,
+        "Read secrets on your phone: run squad secret phone",
+    ));
     out.push(line(Tone::Plain, ""));
     match secretsync::pending(env_file) {
         Ok(Some(names)) if names.is_empty() => {

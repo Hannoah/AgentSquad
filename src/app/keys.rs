@@ -24,6 +24,7 @@ impl App {
         }
         self.sel = None;
         self.screen_sel = None;
+        self.press = None;
         if self.sync_form.is_some() {
             self.key_sync_form(k);
             return;

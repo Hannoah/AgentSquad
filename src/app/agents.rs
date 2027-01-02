@@ -41,6 +41,9 @@ pub(crate) struct AgentsView {
     /// Clamped to the text by drawing.
     pub(crate) scroll: std::cell::Cell<usize>,
     pub(crate) confirm_delete: bool,
+    /// Lists only names holding this.
+    query: LineInput,
+    typing: bool,
 }
 
 /// The `name:` of a subagent's front matter: what Claude Code calls it.
@@ -93,6 +96,8 @@ impl AgentsView {
             top: Default::default(),
             scroll: Default::default(),
             confirm_delete: false,
+            query: LineInput::new(),
+            typing: false,
         };
         v.reload(None);
         v
@@ -106,6 +111,8 @@ impl AgentsView {
         if let Some(dir) = self.project.as_ref().filter(|d| **d != self.user) {
             scan(Scope::Project, dir, &mut items);
         }
+        let q = self.query.as_str().to_lowercase();
+        items.retain(|a| a.name.to_lowercase().contains(&q));
         items.sort_by_cached_key(|a| (a.scope != Scope::User, a.name.to_lowercase()));
         self.items = items;
         if let Some(at) = path.and_then(|p| self.items.iter().position(|a| a.path == p)) {
@@ -136,6 +143,20 @@ impl AgentsView {
         self.scroll.set(next as usize);
     }
 
+    pub(crate) fn wheel(&mut self, up: bool) {
+        if !self.confirm_delete {
+            self.select(if up {
+                self.sel.saturating_sub(1)
+            } else {
+                self.sel + 1
+            });
+        }
+    }
+
+    pub(crate) fn typing(&self) -> bool {
+        self.typing
+    }
+
     /// The list row `row` lines below the top of the list was clicked.
     pub(crate) fn click(&mut self, row: usize) {
         let i = self.top.get() + row;
@@ -156,12 +177,10 @@ impl AgentsView {
             Scope::Project => &self.user,
         };
         let to = dir.join(a.path.file_name().ok_or("Nothing to copy")?);
-        if to.exists()
-            || self
-                .items
-                .iter()
-                .any(|b| b.scope != a.scope && b.name == a.name)
-        {
+        // Read afresh: the list may be filtered.
+        let mut there = Vec::new();
+        scan(a.scope, dir, &mut there);
+        if to.exists() || there.iter().any(|b| b.name == a.name) {
             return Err(format!("{} is already there; nothing copied", a.name));
         }
         atomic_write_bytes(&to, a.body.as_bytes(), false).map_err(|e| format!("{e:#}"))?;
@@ -260,18 +279,53 @@ impl App {
             }
             return;
         }
+        if v.typing {
+            match k.code {
+                KeyCode::Esc => {
+                    v.typing = false;
+                    v.query = LineInput::new();
+                    v.refresh();
+                }
+                KeyCode::Enter => v.typing = false,
+                KeyCode::Up => v.select(v.sel.saturating_sub(1)),
+                KeyCode::Down => v.select(v.sel + 1),
+                _ => {
+                    if v.query.edit_key(k) == Some(true) {
+                        v.refresh();
+                    }
+                }
+            }
+            return;
+        }
         match k.code {
+            KeyCode::Esc if !v.query.as_str().is_empty() => {
+                v.query = LineInput::new();
+                v.refresh();
+            }
+            KeyCode::Char('/') => v.typing = true,
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('H') => self.agents = None,
             KeyCode::Up | KeyCode::Char('k') => v.select(v.sel.saturating_sub(1)),
             KeyCode::Down | KeyCode::Char('j') => v.select(v.sel + 1),
             KeyCode::PageUp | KeyCode::Char('K') => v.scroll_by(-8),
             KeyCode::PageDown | KeyCode::Char('J') => v.scroll_by(8),
             KeyCode::Char('d') if v.current().is_some() => v.confirm_delete = true,
-            KeyCode::Char('n') => {
+            KeyCode::Char(c @ ('n' | 'N')) => {
+                let dir = if c == 'n' {
+                    Some(v.user.clone())
+                } else {
+                    v.project.clone()
+                };
+                let Some(dir) = dir else {
+                    self.set_message("Select a local project first".to_string(), Notice::Error);
+                    return;
+                };
+                // Or the new one could be filtered out of the list.
+                v.query = LineInput::new();
+                v.refresh();
                 self.edit_request = Some(EditRequest {
                     id: "subagent".into(),
                     text: TEMPLATE.into(),
-                    agent: Some(v.user.clone()),
+                    agent: Some(dir),
                 });
             }
             KeyCode::Char('e') => {
@@ -297,6 +351,20 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// A paste while the popup is open: into the search, else nowhere.
+    pub(super) fn paste_agents(&mut self, data: &str) -> bool {
+        let Some(v) = self.agents.as_mut() else {
+            return false;
+        };
+        if v.typing {
+            for ch in data.chars().filter(|&c| c != '\r' && c != '\n') {
+                v.query.insert(ch);
+            }
+            v.refresh();
+        }
+        true
     }
 
     /// The editor's result for a subagent file. The temp file is kept
@@ -336,11 +404,14 @@ impl App {
         f.render_widget(ratatui::widgets::Clear, popup);
         let hints: &[(&str, &str)] = if v.confirm_delete {
             &[("y", "delete"), ("Esc", "keep")]
+        } else if v.typing {
+            &[("Enter", "keep"), ("Esc", "clear")]
         } else {
             &[
+                ("/", "find"),
                 ("e", "edit"),
-                ("n", "new"),
-                ("c", "copy user/proj"),
+                ("n/N", "new user/proj"),
+                ("c", "copy"),
                 ("d", "delete"),
                 ("Esc", "close"),
             ]
@@ -349,7 +420,12 @@ impl App {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(Line::from(Span::styled(
-                format!(" Subagents ({}) ", v.items.len()),
+                match v.query.as_str() {
+                    q if v.typing || !q.is_empty() => {
+                        format!(" Subagents ({}) /{q} ", v.items.len())
+                    }
+                    _ => format!(" Subagents ({}) ", v.items.len()),
+                },
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(ratatui::style::Modifier::BOLD),
@@ -396,6 +472,7 @@ impl App {
                 };
                 format!("{ask}{}\n\n{}", a.path.display(), a.body)
             }
+            None if !v.query.as_str().is_empty() => "No match. Esc clears.".to_string(),
             None => "No subagents yet. Press n to write one.".to_string(),
         };
         let lines = crate::app::wrap_text_lines(

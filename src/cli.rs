@@ -583,12 +583,20 @@ fn run_env_cli(c: &config::Config, args: &[String]) -> Result<()> {
             let token = token.trim();
             let link = secretsync::phone_link(&remote, token)?;
             secretsync::check_phone_token(&remote, token)?;
-            println!("\n{}\n", secretsync::qr(&link)?);
+            let code = secretsync::qr(&link)?;
+            println!("\nOr send yourself this link:\n{link}");
+            println!("\nThe code and link hold the token: do not share or screenshot them.");
             println!(
                 "Scan with the phone camera, bookmark the page, then type the vault password."
             );
-            println!("Or send yourself this link:\n{link}");
-            println!("\nThe code and link hold the token: do not share or screenshot them.");
+            // The code goes last and needs the whole window.
+            let need = code.lines().count() + 1;
+            let small = crossterm::terminal::size().is_ok_and(|(_, h)| usize::from(h) < need);
+            if small && std::io::stdin().is_terminal() {
+                println!("Make the window at least {need} rows tall, then press Enter.");
+                std::io::stdin().read_line(&mut String::new())?;
+            }
+            println!("{code}");
             Ok(())
         }
         Some("sync") => {

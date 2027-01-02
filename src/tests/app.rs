@@ -157,6 +157,12 @@ fn confirm_update_outside_click_dismisses_and_stays_closed() {
         27,
         70,
     );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 0, 0),
+        area,
+        27,
+        70,
+    );
     assert!(!app.confirm_update);
     assert!(app.update_offer.is_none());
 
@@ -476,6 +482,12 @@ fn global_search_lists_sessions_and_jumps() {
         27,
         70,
     );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), pop.x + 2, pop.y + 3),
+        area,
+        27,
+        70,
+    );
     assert!(app.gsearch.is_some(), "picking a new row keeps it open");
     assert_eq!(app.gsearch.as_ref().unwrap().sel, 1);
     app.on_mouse(
@@ -484,6 +496,12 @@ fn global_search_lists_sessions_and_jumps() {
             pop.x + 2,
             pop.y + 3,
         ),
+        area,
+        27,
+        70,
+    );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), pop.x + 2, pop.y + 3),
         area,
         27,
         70,
@@ -644,6 +662,12 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
         24,
         54,
     );
+    empty.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 45, 10),
+        area80,
+        24,
+        54,
+    );
     assert_eq!(empty.mode, Mode::Add);
 
     // 2. Service Add form includes Auto-restart (10), skips Reports-to (4) on Tab/Down, and reaches Env (5), Skills (6), Tools (7).
@@ -735,6 +759,12 @@ fn ui_ux_context_menu_nav_attention_jump_service_add_and_80col_pane() {
     term80.draw(|f| app.draw(f)).unwrap();
     app.on_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 4, 3),
+        area80,
+        24,
+        54,
+    );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 4, 3),
         area80,
         24,
         54,
@@ -1192,6 +1222,16 @@ fn collapsible_mini_sidebar_keyboard_and_mouse_interactions() {
         27,
         75,
     );
+    app.on_mouse(
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            app.side_rect.right().saturating_sub(2),
+            app.side_rect.y,
+        ),
+        area,
+        27,
+        75,
+    );
     assert!(app.sidebar_collapsed);
     term.draw(|f| app.draw(f)).unwrap();
     assert_eq!(app.side_rect.width, COLLAPSED_SIDEBAR_WIDTH);
@@ -1199,6 +1239,12 @@ fn collapsible_mini_sidebar_keyboard_and_mouse_interactions() {
     // Clicking project row 2 (row 3: border 0, A header 1, alpha 2, beta 3) selects beta.
     app.on_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 2, 3),
+        area,
+        27,
+        92,
+    );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 2, 3),
         area,
         27,
         92,
@@ -1222,6 +1268,16 @@ fn collapsible_mini_sidebar_keyboard_and_mouse_interactions() {
     app.on_mouse(
         mouse(
             MouseEventKind::Down(MouseButton::Left),
+            app.side_rect.x + 2,
+            app.side_rect.y,
+        ),
+        area,
+        27,
+        92,
+    );
+    app.on_mouse(
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
             app.side_rect.x + 2,
             app.side_rect.y,
         ),
@@ -1270,6 +1326,16 @@ fn quick_reply_opens_via_badge_and_cycles_waiting_agents() {
     app.on_mouse(
         mouse(
             MouseEventKind::Down(MouseButton::Left),
+            app.wait_badge_rect.x + 1,
+            app.wait_badge_rect.y,
+        ),
+        area,
+        27,
+        75,
+    );
+    app.on_mouse(
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
             app.wait_badge_rect.x + 1,
             app.wait_badge_rect.y,
         ),
@@ -2002,11 +2068,23 @@ fn unified_vault_modal_mouse_wheel_paste_and_outside_click() {
         27,
         70,
     );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 0, 0),
+        area,
+        27,
+        70,
+    );
     assert!(app.vault_modal.as_ref().is_some_and(|m| m.has_editor()));
     // Closing the editor first, then clicking outside closes the vault modal.
     app.on_key(key(KeyCode::Esc), 27, 70);
     app.on_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 0, 0),
+        area,
+        27,
+        70,
+    );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 0, 0),
         area,
         27,
         70,
@@ -2371,6 +2449,12 @@ fn mouse_click_syncs_search_and_narrow_status_preserves_chip() {
     term.draw(|f| app.draw(f)).unwrap();
     app.on_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 4, 3),
+        area,
+        27,
+        70,
+    );
+    app.on_mouse(
+        mouse(MouseEventKind::Up(MouseButton::Left), 4, 3),
         area,
         27,
         70,
@@ -3136,6 +3220,18 @@ fn subagents_are_listed_copied_edited_and_kept_when_deleted() {
     finish(&mut app, &stale, "new");
     assert!(app.message.0.contains("changed while"), "{}", app.message.0);
 
+    // `/` narrows the list; `N` writes into the project's folder.
+    for c in "/fre".chars() {
+        app.on_key(key(KeyCode::Char(c)), 30, 100);
+    }
+    assert_eq!(app.agents.as_ref().unwrap().items.len(), 1);
+    app.on_key(key(KeyCode::Esc), 30, 100);
+    assert!(app.agents.as_ref().unwrap().items.len() > 1);
+    app.on_key(key(KeyCode::Char('N')), 30, 100);
+    let new = app.edit_request.take().unwrap();
+    finish(&mut app, &new, "---\nname: local\ndescription: d\n---\n");
+    assert!(project.join("local.md").is_file());
+
     let view = app.agents.as_mut().unwrap();
     view.reload(Some(&user.join("fresh.md")));
     app.on_key(key(KeyCode::Char('d')), 30, 100);
@@ -3272,4 +3368,65 @@ fn dragging_over_a_popup_selects_its_text_without_the_borders() {
     assert!(app.screen_text.contains("Enter"), "{}", app.screen_text);
     assert!(!app.screen_text.contains('│'), "{}", app.screen_text);
     assert_eq!(app.mode, Mode::Help);
+}
+
+#[test]
+fn a_press_waits_for_release_and_a_wobble_is_still_a_click() {
+    let dir = env::temp_dir();
+    let cfg = Config {
+        projects: vec![
+            proj("alpha", dir.to_str().unwrap(), &["claude"]),
+            proj("beta", dir.to_str().unwrap(), &["claude"]),
+        ],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    let area = Size::new(100, 30);
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+    // A drag from a row copies it and does not select it.
+    app.on_mouse(mouse(down, 4, 3), area, 27, 70);
+    assert_eq!(app.selected, 0);
+    app.on_mouse(mouse(drag, 12, 3), area, 27, 70);
+    app.screen_text.clear();
+    app.on_mouse(mouse(up, 12, 3), area, 27, 70);
+    assert_eq!(app.selected, 0);
+    // One column of slip is a click.
+    app.on_mouse(mouse(down, 4, 3), area, 27, 70);
+    app.on_mouse(mouse(drag, 5, 3), area, 27, 70);
+    app.on_mouse(mouse(up, 5, 3), area, 27, 70);
+    assert_eq!(app.selected, 1);
+}
+
+#[test]
+fn a_long_word_wrapped_by_a_popup_copies_as_one_line() {
+    let mut app = App::new(Config::default(), None);
+    let long = format!("https://example.com/{}", "a".repeat(150));
+    app.info = Some(crate::app::info::InfoView {
+        kind: crate::app::info::InfoKind::Doctor,
+        lines: vec![(crate::app::info::Tone::Plain, long.clone())],
+        scroll: Default::default(),
+        rx: None,
+    });
+    let area = Size::new(100, 30);
+    let popup = history_popup(area.into());
+    let mut term = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    app.on_mouse(mouse(down, popup.x + 1, popup.y + 1), area, 27, 70);
+    app.on_mouse(mouse(drag, popup.right() - 2, popup.y + 4), area, 27, 70);
+    term.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.screen_text.trim_end(), long);
+
+    // Rows of words that reach the edge stay separate rows.
+    let words = "ab ".repeat(100);
+    app.info.as_mut().unwrap().lines = vec![(crate::app::info::Tone::Plain, words)];
+    app.on_mouse(mouse(down, popup.x + 1, popup.y + 1), area, 27, 70);
+    app.on_mouse(mouse(drag, popup.right() - 2, popup.y + 2), area, 27, 70);
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(app.screen_text.contains('\n'), "{}", app.screen_text);
 }

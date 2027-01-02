@@ -65,13 +65,17 @@ fn select_on_screen(buf: &mut ratatui::buffer::Buffer, sel: Selection) -> String
         .unwrap_or(area.width)
         .saturating_sub(1);
     let hit = Style::default().bg(Color::Blue).fg(Color::White);
-    let mut lines = Vec::new();
+    let mut text = String::new();
+    // Whether the row above ran to the box's edge, as a wrapped word does.
+    let mut full = false;
     for y in r0..=r1.min(area.height.saturating_sub(1)) {
         let from = if y == r0 { c0.max(left) } else { left };
         let to = if y == r1 { c1.min(right) } else { right };
         let mut line = String::new();
         // A wide character owns the next cell too.
         let mut skip = 0;
+        // Cells up to and including the last visible glyph.
+        let mut end = 0;
         for x in left..=to {
             let Some(cell) = buf.cell_mut((x, y)) else {
                 continue;
@@ -82,6 +86,9 @@ fn select_on_screen(buf: &mut ratatui::buffer::Buffer, sel: Selection) -> String
             } else {
                 width(cell.symbol()).saturating_sub(1)
             };
+            if !covered && !matches!(cell.symbol(), " " | "…") {
+                end = x + 1 + skip as u16;
+            }
             if x >= from {
                 cell.set_style(hit);
                 if !covered {
@@ -89,9 +96,14 @@ fn select_on_screen(buf: &mut ratatui::buffer::Buffer, sel: Selection) -> String
                 }
             }
         }
-        lines.push(line.trim_end().to_string());
+        if y > r0 && !(full && from == left && !line.starts_with(' ')) {
+            text.push('\n');
+        }
+        text.push_str(line.trim_end());
+        // Only a lone word is a hard split; rows of words stay rows.
+        full = to == right && end > right && !line.trim().contains(' ');
     }
-    lines.join("\n")
+    text
 }
 
 impl App {

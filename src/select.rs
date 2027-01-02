@@ -27,6 +27,10 @@ impl Selection {
         self.head = at;
         self.moved |= at != self.anchor;
     }
+    /// A drag worth copying: a hand that slips one column while clicking is not.
+    pub fn dragged(&self) -> bool {
+        self.anchor.0 != self.head.0 || self.anchor.1.abs_diff(self.head.1) > 1
+    }
     /// First and last selected cell in reading order, both included.
     pub fn span(&self) -> ((u16, u16), (u16, u16)) {
         if self.anchor <= self.head {

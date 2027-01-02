@@ -299,7 +299,9 @@ pub fn check_phone_token(remote: &str, token: &str) -> Result<()> {
 /// `link` as a QR code a phone camera reads from the terminal.
 pub fn qr(link: &str) -> Result<String> {
     use qrcode::render::unicode::Dense1x2;
-    let code = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow::anyhow!("QR code: {e}"))?;
+    // Low error correction: a screen is not scratched, and fewer rows must fit.
+    let code = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::L)
+        .map_err(|e| anyhow::anyhow!("QR code: {e}"))?;
     // Swapped: terminals are mostly dark, and the code must be dark on light.
     Ok(code
         .render::<Dense1x2>()
