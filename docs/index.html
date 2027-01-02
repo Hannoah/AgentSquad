@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>squad 비밀값 보기</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>squad 비밀값 보기</h1>
+<p class="note">파일과 비밀번호는 이 기기 밖으로 보내지 않고, 저장하지도 않습니다.</p>
+<form id="open">
+  <input id="file" type="file" aria-label="secrets.bin 파일">
+  <input id="password" type="password" autocomplete="current-password" placeholder="동기화 비밀번호" aria-label="동기화 비밀번호">
+  <button class="go" id="go">열기</button>
+</form>
+<section id="secrets" hidden>
+  <input id="q" type="search" placeholder="이름 검색" aria-label="이름 검색">
+  <ul id="list"></ul>
+</section>
+<p id="status" role="status"></p>
+</main>
+<script src="vendor/argon2.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

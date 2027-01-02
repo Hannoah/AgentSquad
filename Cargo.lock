@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "agentsquad"
-version = "0.15.102"
+version = "0.15.103"
 dependencies = [
  "anyhow",
  "argon2",

@@ -33,7 +33,7 @@ squad --version
 To pin a version or install elsewhere:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.102 SQUAD_INSTALL_DIR=/usr/local/bin bash
+curl -fsSL https://raw.githubusercontent.com/Hannoah/AgentSquad/main/tools/install.sh | SQUAD_VERSION=v0.15.103 SQUAD_INSTALL_DIR=/usr/local/bin bash
 ```
 
 On macOS, new sessions default to your `$SHELL`. Config lives in `~/.config/AgentSquad/config.toml`.
@@ -62,7 +62,7 @@ squad --version
 To pin a version (default is latest):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.102
+powershell -ExecutionPolicy Bypass -File .\tools\install.ps1 -Version v0.15.103
 ```
 
 To install elsewhere:
@@ -321,6 +321,10 @@ Notes:
   named after the program (e.g. `ollama` for `ollama serve`).
 - `squad add <path> -- claude --dangerously-skip-permissions` style args are
   passed through verbatim after `--`.
+
+### Reading secrets on a phone
+
+`docs/` is a static, view-only page: pick the sync repository's `secrets.bin` (download it on the phone from your private repository; get it again after each sync), type the sync password, then view or copy a value. Decryption happens in the browser; the page's content security policy allows it no network requests and it stores nothing. It must be served over `https` (or `http://localhost`), not opened as a file. Only secrets are listed, not prompts, skills or LLM endpoint tokens.
 
 ## Configuration
 

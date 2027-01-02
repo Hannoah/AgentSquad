@@ -487,3 +487,38 @@ fn the_shown_repository_address_carries_no_credentials() {
         Some("https://example.com/me/vault.git")
     );
 }
+
+/// Fake data sealed once by `seal`; `tools/viewer-test.mjs` opens the same
+/// file with the web page's code.
+fn viewer_vars() -> Vars {
+    vars(&[
+        ("PLAIN", "abc123"),
+        ("QUOTES", "a \"b\" 'c' \\d"),
+        ("LINES", "one\ntwo\n"),
+        ("TRIPLE", "x ''' y \"\"\" z"),
+        ("KOREAN", "한글 😀"),
+        ("EMPTY", ""),
+        ("prompt/p1", "hidden on the page"),
+    ])
+}
+
+#[test]
+fn the_viewer_fixture_is_still_a_vault() {
+    let data: &[u8] = include_bytes!("../../tools/viewer-fixture.bin");
+    let key = derive(PASSWORD, salt_of(data).unwrap()).unwrap();
+    assert_eq!(open(&key, data).unwrap(), viewer_vars());
+    // A new format must be taught to the page too.
+    let page = include_str!("../../docs/vault.js");
+    for magic in [MAGIC, MAGIC2, MAGIC3, MAGIC4] {
+        let name = std::str::from_utf8(magic).unwrap();
+        assert!(page.contains(name), "docs/vault.js does not know {name}");
+    }
+}
+
+#[test]
+#[ignore = "writes tools/viewer-fixture.bin"]
+fn write_the_viewer_fixture() {
+    let key = derive(PASSWORD, random().unwrap()).unwrap();
+    let data = seal(&key, &viewer_vars()).unwrap();
+    fs::write("tools/viewer-fixture.bin", data).unwrap();
+}
