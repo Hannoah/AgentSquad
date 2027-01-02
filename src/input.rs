@@ -153,7 +153,9 @@ pub fn input_window(before: &str, at: char, after: &str, cols: usize) -> (String
     }
     let room = cols.saturating_sub(at_w);
     let left = last_cols(before, room);
-    let right = take_cols(after.chars(), room - width(&left));
+    // Summed per character, so a sequence measured whole (an emoji with a
+    // selector) can come out wider than `room`.
+    let right = take_cols(after.chars(), room.saturating_sub(width(&left)));
     (left, at, right)
 }
 /// The trailing part of `s` that fits in `cols` columns.

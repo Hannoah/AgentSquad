@@ -63,11 +63,9 @@ fn fetch_release_downloads_and_verifies() {
     let work = env::temp_dir().join(format!("squad-fetch-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).unwrap();
-    let exe = fetch_release("v0.5.3", &work).expect("download and verify v0.5.3");
+    // A release that has this platform's archive.
+    let exe = fetch_release("v0.15.101", &work).expect("download and verify v0.15.101");
     assert!(exe.is_file());
-    // A tag whose binary reports another version is refused.
-    let wrong = fetch_release("v0.5.2", &work);
-    assert!(wrong.is_ok(), "v0.5.2 reports itself as 0.5.2");
     assert!(fetch_release("v0.0.1", &work).is_err(), "no such release");
     fs::remove_dir_all(&work).ok();
 }

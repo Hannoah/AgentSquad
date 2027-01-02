@@ -40,6 +40,12 @@ impl App {
             };
             return (lbl, Style::default().fg(Color::Black).bg(Color::Cyan));
         }
+        if self.prompts.is_some() {
+            return (
+                " PROMPTS ",
+                Style::default().fg(Color::Black).bg(Color::Cyan),
+            );
+        }
         if self.gsearch.is_some() {
             return (
                 " FIND ALL ",
@@ -160,7 +166,8 @@ impl App {
         } else {
             sel_other
                 .and_then(|(s, title)| {
-                    let w = self.other_limits.get(*s)?.iter().copied();
+                    let key = self.limits_key(sel_pi?, s);
+                    let w = self.other_limits.get(key)?.iter().copied();
                     Some((
                         *title,
                         w.filter(|(_, l)| crate::usage::live(Some(*l), now_secs).is_some())
@@ -322,6 +329,10 @@ impl App {
             bar.extend(add_field_hints(self.add.field, input_w));
         } else if self.mode == Mode::Help && self.message.0 == self.hints {
             bar.extend(fitted_hints(Mode::Help, input_w));
+        } else if self.message.0 == self.hints && self.has_overlay() {
+            // The popup takes the keys: the manager's would mislead (`q` does
+            // not quit here, and `s` may mean something else).
+            bar.extend(hint_spans(hints_that_fit(&[("Esc", "close")], input_w)));
         } else if self.message.0 == self.hints {
             if (self.sidebar_collapsed || self.side_rect.width == 0) && self.mode == Mode::Manager {
                 let prefix = if let Some(m) = self.mgmt_sel {

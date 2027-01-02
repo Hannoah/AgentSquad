@@ -1162,7 +1162,8 @@ pub fn take_cols(chars: impl Iterator<Item = char>, w: usize) -> String {
     let mut used = 0;
     chars
         .take_while(|c| {
-            used += c.width().unwrap_or(0);
+            // A control character is one column, as `width` counts it.
+            used += c.width().unwrap_or(1);
             used <= w
         })
         .collect()

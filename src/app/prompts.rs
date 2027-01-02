@@ -198,10 +198,17 @@ impl App {
             at,
         } = &mut v.mode
         {
+            // Any other key is about the fields: show the active one again.
+            if !matches!(k.code, KeyCode::PageUp | KeyCode::PageDown) {
+                v.scroll.set(0);
+            }
             match k.code {
                 KeyCode::Esc => v.mode = PromptMode::List,
                 KeyCode::Up | KeyCode::BackTab => *at = at.saturating_sub(1),
                 KeyCode::Down | KeyCode::Tab => *at = (*at + 1).min(names.len() - 1),
+                // A long preview reaches past the popup.
+                KeyCode::PageDown => v.scroll_by(8),
+                KeyCode::PageUp => v.scroll_by(-8),
                 KeyCode::Enter if *at + 1 < names.len() => *at += 1,
                 KeyCode::Enter => {
                     let then = *then;
@@ -243,12 +250,16 @@ impl App {
                 }
                 v.mode = PromptMode::List;
             }
+            // Reading the rest of the text must not answer the question.
+            PromptMode::ConfirmLines { .. } if k.code == KeyCode::PageDown => v.scroll_by(8),
+            PromptMode::ConfirmLines { .. } if k.code == KeyCode::PageUp => v.scroll_by(-8),
             PromptMode::ConfirmLines { body, back } => {
                 let body = std::mem::take(body);
                 let back = std::mem::replace(&mut **back, PromptMode::List);
                 if k.code == KeyCode::Char('y') && self.send_prompt(&body, true) {
                     return false;
                 }
+                v.scroll.set(0);
                 v.mode = back;
             }
             PromptMode::History { versions, sel } => match k.code {
@@ -337,6 +348,7 @@ impl App {
                             let body = filled(&body, &[], &[]);
                             return self.use_prompt(v, then, body, PromptMode::List);
                         }
+                        v.scroll.set(0);
                         v.mode = PromptMode::Vars {
                             then,
                             values: names.iter().map(|_| LineInput::new()).collect(),
@@ -383,6 +395,7 @@ impl App {
         let one_line_each = running.is_some_and(|s| !s.parser.screen().bracketed_paste());
         if clean(&body).contains('\n') && one_line_each {
             let back = Box::new(back);
+            v.scroll.set(0);
             v.mode = PromptMode::ConfirmLines { body, back };
             return true;
         }

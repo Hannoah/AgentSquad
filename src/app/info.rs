@@ -196,7 +196,15 @@ impl App {
                 .projects
                 .iter()
                 .filter(|p| p.kind == Kind::Agent && remote(&p.path).is_none())
-                .filter_map(|p| p.command.first().cloned())
+                .filter_map(|p| {
+                    let program = p.command.first()?;
+                    // `./run.sh` is meant from the project's folder, not squad's.
+                    Some(if program.contains(['/', '\\']) {
+                        p.path.join(program).display().to_string()
+                    } else {
+                        program.clone()
+                    })
+                })
                 .collect();
             std::thread::spawn(move || {
                 let _ = tx.send(match kind {
@@ -243,6 +251,11 @@ impl App {
                 .copied()
                 .collect();
             let label = crate::usage::windows_label(&live, now);
+            let name = match name.as_str() {
+                crate::usage::AGY_GEMINI => "agy (Gemini)",
+                crate::usage::AGY_THIRD => "agy (Claude and GPT)",
+                other => other,
+            };
             out.push(line(
                 Tone::Plain,
                 format!("  {name}: {}", label.as_deref().unwrap_or("no data")),

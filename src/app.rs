@@ -764,6 +764,8 @@ pub(crate) fn newest_plan_limits<'a>(
 
 /// How often Codex/Copilot/Muse limits are re-read.
 const OTHER_LIMITS_EVERY: Duration = Duration::from_secs(120);
+/// How often agy's picked model is re-read.
+const AGY_MODEL_EVERY: Duration = Duration::from_secs(3);
 
 impl App {
     /// Lower-case program stem of a project's command, or of the foreground
@@ -790,10 +792,23 @@ impl App {
         while let Ok((agent, wins)) = self.other_limits_rx.try_recv() {
             self.other_limits_inflight.remove(&agent);
             if let Some(w) = wins {
-                if agent == "agy" {
-                    self.other_limits.insert("gemini".to_string(), w.clone());
-                }
                 self.other_limits.insert(agent, w);
+                self.dirty = true;
+            }
+        }
+        // `/model` in agy switches which of its two quotas is shown.
+        if self
+            .agy_model_at
+            .is_none_or(|t| t.elapsed() >= AGY_MODEL_EVERY)
+            && (0..self.sessions.len()).any(|pi| {
+                matches!(self.sessions.get(pi), Some(Some(s)) if s.status.is_running())
+                    && self.agent_stem(pi).as_deref() == Some("agy")
+            })
+        {
+            self.agy_model_at = Some(Instant::now());
+            let model = crate::usage::agy_model();
+            if model != self.agy_model {
+                self.agy_model = model;
                 self.dirty = true;
             }
         }
@@ -818,10 +833,38 @@ impl App {
             self.other_limits_inflight.insert(agent.clone());
             let tx = self.other_limits_tx.clone();
             std::thread::spawn(move || {
-                let w = crate::usage::other_limits(&agent);
-                let _ = tx.send((agent, w));
+                if agent == "agy" {
+                    let (gemini, third) = crate::usage::agy_limits();
+                    let _ = tx.send((crate::usage::AGY_THIRD.to_string(), third));
+                    let _ = tx.send((agent, gemini));
+                } else {
+                    let w = crate::usage::other_limits(&agent);
+                    let _ = tx.send((agent, w));
+                }
             });
         }
+    }
+
+    /// The `other_limits` entry project `pi` (running `stem`) draws from.
+    pub(crate) fn limits_key(&self, pi: usize, stem: &str) -> &'static str {
+        if stem != "agy" {
+            // The Gemini CLI shares agy's Gemini quota.
+            return crate::usage::OTHER_AGENTS
+                .iter()
+                .find(|(s, _)| *s == stem && stem != "gemini")
+                .map_or(crate::usage::AGY_GEMINI, |(s, _)| *s);
+        }
+        // `--model` on the command wins over what agy saved.
+        let command = self.cfg.projects.get(pi).map_or(&[][..], |p| &p.command);
+        let flag = command
+            .iter()
+            .enumerate()
+            .find_map(|(i, a)| match a.strip_prefix("--model=") {
+                Some(m) => Some(m),
+                None if a == "--model" => command.get(i + 1).map(String::as_str),
+                None => None,
+            });
+        crate::usage::agy_key(flag.or(self.agy_model.as_deref()).unwrap_or(""))
     }
 
     /// The branch project `pi` is on, if it is in a git repository.
@@ -898,6 +941,8 @@ pub(crate) struct App {
     pub(crate) other_limits_tx: mpsc::Sender<(String, Option<crate::usage::Windows>)>,
     pub(crate) other_limits_inflight: std::collections::HashSet<String>,
     pub(crate) other_limits_at: HashMap<String, Instant>,
+    pub(crate) agy_model: Option<String>,
+    agy_model_at: Option<Instant>,
     /// Branch checked out per project folder (read from `.git/HEAD`), and
     /// when it was last read.
     pub(crate) branches: HashMap<std::path::PathBuf, Option<String>>,
@@ -1122,6 +1167,8 @@ impl App {
             other_limits_tx,
             other_limits_inflight: std::collections::HashSet::new(),
             other_limits_at: HashMap::new(),
+            agy_model: None,
+            agy_model_at: None,
             branches: HashMap::new(),
             branches_at: None,
             attention_sort: false,

@@ -3070,6 +3070,8 @@ fn management_info_popups_open_and_close_by_their_keys() {
         let cells = term.backend().buffer().content().iter();
         let shown: String = cells.map(|c| c.symbol()).collect();
         assert!(shown.contains(want), "{c}: {shown}");
+        // The status bar does not offer the manager's keys under a popup.
+        assert!(!shown.contains("q quit"), "{c}: {shown}");
         assert!(!shown.contains("s3cret"));
         app.on_key(key(KeyCode::Char(c)), 30, 100);
         assert!(app.info.is_none(), "{c}");
@@ -3178,5 +3180,62 @@ fn a_paste_goes_into_the_sync_form_and_nowhere_else() {
         app.info = None;
     }
     env::remove_var("AGENTSQUAD_ENV");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn agy_shows_the_quota_of_the_picked_model() {
+    let dir = env::temp_dir();
+    let path = dir.to_str().unwrap();
+    let cfg = Config {
+        projects: vec![
+            proj("a", path, &["agy"]),
+            proj("b", path, &["agy", "--model", "Claude Sonnet"]),
+            proj("c", path, &["gemini"]),
+        ],
+        ..Default::default()
+    };
+    let mut app = App::new(cfg, None);
+    app.agy_model = Some("Gemini Helium (High)".into());
+    assert_eq!(app.limits_key(0, "agy"), "agy");
+    assert_eq!(app.limits_key(1, "agy"), "agy-claude");
+    assert_eq!(app.limits_key(2, "gemini"), "agy");
+    assert_eq!(app.limits_key(0, "codex"), "codex");
+    app.agy_model = Some("Claude Sonnet".into());
+    assert_eq!(app.limits_key(0, "agy"), "agy-claude");
+}
+
+#[test]
+fn a_long_prompt_preview_can_be_scrolled() {
+    use crate::prompts;
+    let dir = scratch_dir("preview-scroll");
+    let body = format!("{{x}}\n{}LAST LINE", "row\n".repeat(60));
+    let p = prompts::parse("p1", &format!("---\ntitle: Long\n---\n{body}"));
+    prompts::save(&dir, &p).unwrap();
+    let mut app = App::new(Config::default(), None);
+    app.prompts = Some(crate::app::prompts::PromptView::open(dir.clone()).unwrap());
+    let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    app.on_key(key(KeyCode::Enter), 20, 100);
+    let mut screen = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let cells = term.backend().buffer().content().iter();
+        cells.map(|c| c.symbol()).collect::<String>()
+    };
+    assert!(!screen(&mut app).contains("LAST LINE"));
+    for _ in 0..10 {
+        app.on_key(key(KeyCode::PageDown), 20, 100);
+    }
+    assert!(screen(&mut app).contains("LAST LINE"));
+    // Extra presses do not pile up: a few PgUp come straight back.
+    for _ in 0..9 {
+        app.on_key(key(KeyCode::PageUp), 20, 100);
+    }
+    assert!(screen(&mut app).contains("Fill in"));
+    app.on_key(key(KeyCode::PageDown), 20, 100);
+    app.on_key(key(KeyCode::Char('z')), 20, 100);
+    assert!(
+        screen(&mut app).contains("Fill in"),
+        "typing shows the field"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

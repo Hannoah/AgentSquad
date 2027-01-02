@@ -536,9 +536,16 @@ impl App {
                 ("Esc", "close"),
             ],
             PromptMode::History { .. } => &[("↑↓", "version"), ("r", "restore"), ("Esc", "back")],
-            PromptMode::Vars { .. } => &[("↑↓/Tab", "field"), ("Enter", "next"), ("Esc", "back")],
+            PromptMode::Vars { .. } => &[
+                ("↑↓/Tab", "field"),
+                ("Enter", "next"),
+                ("PgDn", "preview"),
+                ("Esc", "back"),
+            ],
             PromptMode::ConfirmDelete => &[("y", "delete"), ("Esc", "keep")],
-            PromptMode::ConfirmLines { .. } => &[("y", "send anyway"), ("Esc", "cancel")],
+            PromptMode::ConfirmLines { .. } => {
+                &[("y", "send anyway"), ("PgDn", "more"), ("Esc", "cancel")]
+            }
         };
         let search = if v.typing || !v.query.is_empty() {
             format!("· /{} ", v.query.as_str())
@@ -604,6 +611,8 @@ impl App {
         };
         let mut lines: Vec<Line> = Vec::new();
         let mut scroll = usize::from(v.scroll.get());
+        // Where the variable form starts before PgUp/PgDn.
+        let mut base = 0;
         match (&v.mode, v.current()) {
             (_, None) => {
                 let empty = if !v.items.is_empty() {
@@ -681,7 +690,9 @@ impl App {
                     lines.push(Line::from(row));
                 }
                 // Keep the active field on screen.
-                scroll = (*at + 3).saturating_sub(usize::from(right.height));
+                // PgUp/PgDn move on from there to read the preview.
+                base = (*at + 3).saturating_sub(usize::from(right.height));
+                scroll += base;
                 lines.push(Line::from(""));
                 lines.extend(plain("Preview", dim));
                 let body = crate::app::prompts::filled(&p.body, names, values);
@@ -710,16 +721,12 @@ impl App {
             }
         }
         // A question is at the top and must stay visible.
-        if matches!(
-            v.mode,
-            PromptMode::ConfirmDelete | PromptMode::ConfirmLines { .. }
-        ) {
+        if matches!(v.mode, PromptMode::ConfirmDelete) {
             scroll = 0;
         }
         let scroll = scroll.min(lines.len().saturating_sub(1));
-        if matches!(v.mode, PromptMode::List | PromptMode::History { .. }) {
-            v.scroll.set(scroll as u16);
-        }
+        // Kept clamped, so one PgUp always moves back.
+        v.scroll.set(scroll.saturating_sub(base) as u16);
         f.render_widget(
             Paragraph::new(lines.split_off(scroll)).block(Block::default().borders(Borders::LEFT)),
             right,

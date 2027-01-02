@@ -427,3 +427,11 @@ fn confirm_destructive_key_rejects_enter_and_accepts_y() {
     assert_eq!(confirm_destructive_key(KeyCode::Char('ㅜ')), Some(false));
     assert_eq!(confirm_destructive_key(KeyCode::Esc), Some(false));
 }
+
+#[test]
+fn an_input_with_tabs_is_windowed_without_overflow() {
+    let (left, _, right) = input_window("\t\t\t\t\t\t", 'x', "\t\t", 4);
+    assert!(width(&left) + width(&right) < 4, "{left:?} {right:?}");
+    // An emoji with a selector is wider whole than summed by character.
+    input_window("❤️❤️❤️❤️", 'x', "tail", 4);
+}

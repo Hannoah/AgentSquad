@@ -577,15 +577,20 @@ pub fn muse_limits() -> Option<Windows> {
 
 /// `agy -p /usage`: one tab-separated row per model group and window,
 /// `Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-08T13:45:45Z`.
-/// A window keeps its tightest group; a group that never ran reports a
-/// 1970 reset, which `live` later drops.
-pub fn parse_agy_usage(text: &str, now_secs: u64) -> Option<Windows> {
+/// Each group has its own quota: this reads the rows of one, picked by `model`
+/// (see `agy_key`). A group that never ran reports a 1970 reset, which is
+/// dropped.
+pub fn parse_agy_usage(text: &str, model: &str, now_secs: u64) -> Option<Windows> {
+    let third = agy_key(model) == AGY_THIRD;
     let mut wins = Windows::new();
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').map(str::trim).collect();
-        let [_, label, pct, reset] = cols[..] else {
+        let [group, label, pct, reset] = cols[..] else {
             continue;
         };
+        if (agy_key(group) == AGY_THIRD) != third {
+            continue;
+        }
         let tag = if label.contains("Five Hour") {
             "5h"
         } else if label.contains("Weekly") {
@@ -603,17 +608,14 @@ pub fn parse_agy_usage(text: &str, now_secs: u64) -> Option<Windows> {
         if live(Some(l), now_secs).is_none() {
             continue;
         }
-        match wins.iter_mut().find(|(t, _)| *t == tag) {
-            Some((_, cur)) if cur.used_pct >= l.used_pct => {}
-            Some((_, cur)) => *cur = l,
-            None => wins.push((tag, l)),
-        }
+        wins.push((tag, l));
     }
     wins.sort_by_key(|(t, _)| *t);
     (!wins.is_empty()).then_some(wins)
 }
 
-pub fn agy_limits() -> Option<Windows> {
+/// The Gemini group's windows and the Claude/GPT group's.
+pub fn agy_limits() -> (Option<Windows>, Option<Windows>) {
     let mut cmd = Command::new("agy");
     cmd.args(["-p", "/usage", "--print-timeout", "60s"])
         .stdin(Stdio::null())
@@ -623,11 +625,41 @@ pub fn agy_limits() -> Option<Windows> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().ok()?;
+    let Ok(out) = cmd.output() else {
+        return (None, None);
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    parse_agy_usage(&String::from_utf8_lossy(&out.stdout), now)
+    let text = String::from_utf8_lossy(&out.stdout);
+    (
+        parse_agy_usage(&text, "Gemini", now),
+        parse_agy_usage(&text, "Claude", now),
+    )
+}
+
+/// Where each of agy's two quotas is kept among the other agents' limits.
+pub const AGY_GEMINI: &str = "agy";
+pub const AGY_THIRD: &str = "agy-claude";
+
+/// The quota a model (or a `/usage` group name) draws from.
+pub fn agy_key(model: &str) -> &'static str {
+    let m = model.to_ascii_lowercase();
+    if m.contains("claude") || m.contains("gpt") {
+        AGY_THIRD
+    } else {
+        AGY_GEMINI
+    }
+}
+
+/// The model picked in agy (`/model` saves it here).
+pub fn agy_model() -> Option<String> {
+    let file = home()?.join(".gemini/antigravity-cli/settings.json");
+    let v = crate::json::parse(&std::fs::read_to_string(file).ok()?).ok()?;
+    match v.get("model") {
+        Some(JsonValue::String(m)) => Some(m.clone()),
+        _ => None,
+    }
 }
 
 /// Limits for one of `OTHER_AGENTS`.
@@ -636,8 +668,6 @@ pub fn other_limits(agent: &str) -> Option<Windows> {
         "codex" => codex_limits(),
         "copilot" => copilot_limits(),
         "muse" => muse_limits(),
-        // ponytail: agy is the Gemini CLI; one account, one quota.
-        "agy" | "gemini" => agy_limits(),
         _ => None,
     }
 }

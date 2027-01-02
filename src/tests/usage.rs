@@ -235,15 +235,15 @@ Gemini Models\tFive Hour Limit Remaining\t100%\t2026-12-02T06:01:20Z\n\
 Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n\
 Claude and GPT models\tFive Hour Limit Remaining\t40%\t2026-12-02T05:00:00Z\n";
     let now = 1_796_169_600; // 2026-12-02T00:00:00Z
-    let w = parse_agy_usage(out, now).unwrap();
-    // 5h keeps the tighter group; the 1970 row is dropped as stale.
+    let w = parse_agy_usage(out, "Gemini Helium (High)", now).unwrap();
+    // Only the picked model's group.
     assert_eq!(
         w[0],
         (
             "5h",
             Limit {
-                used_pct: 60.0,
-                resets_at: Some(now + 5 * 3600)
+                used_pct: 0.0,
+                resets_at: Some(now + 6 * 3600 + 60 + 20)
             }
         )
     );
@@ -253,7 +253,12 @@ Claude and GPT models\tFive Hour Limit Remaining\t40%\t2026-12-02T05:00:00Z\n";
         w[1].1.resets_at,
         Some(now + 6 * 86_400 + 13 * 3600 + 45 * 60 + 45)
     );
-    assert!(parse_agy_usage("Fetching...\n", now).is_none());
+    // The other group: its 1970 row is dropped as stale.
+    let third = parse_agy_usage(out, "Claude Sonnet", now).unwrap();
+    assert_eq!(third.len(), 1);
+    assert_eq!((third[0].0, third[0].1.used_pct), ("5h", 60.0));
+    assert_eq!(agy_key("GPT-OSS 120B"), AGY_THIRD);
+    assert!(parse_agy_usage("Fetching...\n", "Gemini", now).is_none());
 }
 
 #[test]
